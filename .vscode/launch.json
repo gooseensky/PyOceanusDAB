@@ -1,0 +1,40 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Web UI",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/webui.py",
+      "console": "integratedTerminal",
+      "serverReadyAction": {
+        "action": "openExternally",
+        "pattern": "Oceanus Web UI running at (http://\\S+)"
+      },
+      "args": [
+        "--serial-port",
+        "COM5",
+        "--baudrate",
+        "115200",
+        "--host",
+        "127.0.0.1",
+        "--web-port",
+        "8765"
+      ]
+    },
+    {
+      "name": "Run CLI",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/main.py",
+      "console": "integratedTerminal",
+      "args": [
+        "--port",
+        "COM5",
+        "--baudrate",
+        "115200",
+        "--skip-scan"
+      ]
+    }
+  ]
+}

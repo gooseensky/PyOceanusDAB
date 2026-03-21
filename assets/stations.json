@@ -1,0 +1,13 @@
+{
+  "0": {
+    "logo_url": "logos/station-0.png",
+    "art_url": "art/station-0.jpg"
+  },
+  "BBC Radio 1": {
+    "logo_url": "logos/bbc-radio-1.png",
+    "art_url": "art/bbc-radio-1.jpg"
+  },
+  "bbc-radio-2": {
+    "logo_url": "logos/bbc-radio-2.png"
+  }
+}

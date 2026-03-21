@@ -37,7 +37,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Oceanus SDR utility")
     parser.add_argument("--port", default=DEFAULT_PORT, help="COM port (default: COM5)")
     parser.add_argument("--baudrate", type=int, default=115200, help="Serial baudrate")
-    parser.add_argument("--retries", type=int, default=3, help="Initialization retries")
     parser.add_argument(
         "--skip-scan",
         action="store_true",
@@ -50,6 +49,14 @@ def _safe_program_name(client: OceanusClient, index: int) -> str:
     try:
         name = client.stream.program_name(index, variant=ProgramNameVariant.LONG)
         return name if name else "<unnamed>"
+    except OceanusError:
+        return "<unavailable>"
+
+
+def _safe_ensemble_name(client: OceanusClient, index: int) -> str:
+    try:
+        name = client.stream.ensemble_name(index, variant=ProgramNameVariant.LONG)
+        return name if name else "<unknown ensemble>"
     except OceanusError:
         return "<unavailable>"
 
@@ -204,7 +211,7 @@ def main() -> None:
         )
 
     with client:
-        client.initialize(retries=args.retries)
+        client.initialize()
 
         if not args.skip_scan:
             print("Starting station scan...")
@@ -230,7 +237,8 @@ def main() -> None:
         print("\nStation list:")
         for index in range(total_programs):
             name = _safe_program_name(client, index)
-            print(f"  [{index:02d}] {name}")
+            ensemble = _safe_ensemble_name(client, index)
+            print(f"  [{index:02d}] {name}  |  Ensemble: {ensemble}")
 
         station_index = _choose_station_index(total_programs)
         station_name = _safe_program_name(client, station_index)

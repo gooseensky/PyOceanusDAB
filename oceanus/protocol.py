@@ -149,16 +149,14 @@ class ProgramType(IntEnum):
 
 
 class ChangeEventFlag(IntFlag):
-    # NOTE: PROGRAM_NAME_CHANGE = 0 cannot be detected via bitwise AND;
-    # it represents the cleared / default state of the flags register.
-    PROGRAM_NAME_CHANGE = 0
-    PROGRAM_TEXT_CHANGE = 1 << 0
-    DLS_COMMAND_CHANGE = 1 << 1
-    STEREO_MODE_CHANGE = 1 << 2
-    SERVICE_UPDATE = 1 << 3
-    SORT_CHANGE = 1 << 4
-    FREQUENCY_CHANGE = 1 << 5
-    TIME_CHANGE = 1 << 6
+    PROGRAM_NAME_CHANGE = 1 << 0
+    PROGRAM_TEXT_CHANGE = 1 << 1
+    DLS_COMMAND_CHANGE = 1 << 2
+    STEREO_MODE_CHANGE = 1 << 3
+    SERVICE_UPDATE = 1 << 4
+    SORT_CHANGE = 1 << 5
+    FREQUENCY_CHANGE = 1 << 6
+    TIME_CHANGE = 1 << 7
 
 
 ANTENNA_PIN = 11

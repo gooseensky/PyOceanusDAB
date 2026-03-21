@@ -8,6 +8,7 @@ from typing import Any, Callable, TypeAlias
 from oceanus.events import Callback, EventEmitter, OceanusEvent
 from oceanus.events import (
     FrequencyChangedData,
+    ProgramNameChangedData,
     ProgramTextChangedData,
     ServiceMetadataSnapshot,
     SignalQualityChangedData,
@@ -48,8 +49,8 @@ logger = logging.getLogger(__name__)
 ExchangeFn: TypeAlias = Callable[..., ProtocolMessage]
 
 # Maps ChangeEventFlag bits → OceanusEvent.
-# PROGRAM_NAME_CHANGE = 0 is intentionally excluded because (x & 0) is always 0.
 _FLAG_EVENTS: dict[ChangeEventFlag, OceanusEvent] = {
+    ChangeEventFlag.PROGRAM_NAME_CHANGE: OceanusEvent.PROGRAM_NAME_CHANGED,
     ChangeEventFlag.PROGRAM_TEXT_CHANGE: OceanusEvent.PROGRAM_TEXT_CHANGED,
     ChangeEventFlag.DLS_COMMAND_CHANGE: OceanusEvent.DLS_COMMAND_CHANGED,
     ChangeEventFlag.STEREO_MODE_CHANGE: OceanusEvent.STEREO_MODE_CHANGED,
@@ -404,7 +405,20 @@ class _EventPoller:
         status: PlaybackStatus,
     ) -> None:
         try:
-            if flag == ChangeEventFlag.PROGRAM_TEXT_CHANGE:
+            if flag == ChangeEventFlag.PROGRAM_NAME_CHANGE:
+                play_index = self._stream.play_index()
+                self._emit_if_changed(
+                    event,
+                    ProgramNameChangedData(
+                        play_index=play_index,
+                        program_name=self._stream.program_name(
+                            play_index,
+                            variant=ProgramNameVariant.LONG,
+                        ),
+                    ),
+                )
+                return
+            elif flag == ChangeEventFlag.PROGRAM_TEXT_CHANGE:
                 self._emit_if_changed(
                     event,
                     ProgramTextChangedData(program_text=self._stream.program_text()),
@@ -628,22 +642,17 @@ class OceanusClient:
     # Initialisation
     # ------------------------------------------------------------------ #
 
-    def initialize(self, retries: int = 3) -> None:
+    def initialize(self) -> None:
         """Perform device startup sequence then start the event-polling loop."""
-        if retries < 1:
-            raise ValueError("retries must be >= 1")
-
         self._transport.reset_buffers()
         self._transport.apply_startup_line_sequence()
         time.sleep(0.8)
 
-        for _ in range(retries):
-            if self.system.is_ready():
-                self._poller.start()
-                return
-            self._transport.hard_reset()
+        if self.system.is_ready():
+            self._poller.start()
+            return
 
-        raise InitializationError("Failed to get system ready after all retries")
+        raise InitializationError("Failed to get system ready")
 
     # ------------------------------------------------------------------ #
     # Internal

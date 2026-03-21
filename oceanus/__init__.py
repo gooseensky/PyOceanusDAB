@@ -4,6 +4,7 @@ from oceanus.client import OceanusClient
 from oceanus.events import (
     FrequencyChangedData,
     OceanusEvent,
+    ProgramNameChangedData,
     ProgramTextChangedData,
     ServiceMetadataSnapshot,
     SignalQualityChangedData,
@@ -43,6 +44,7 @@ __all__ = [
     # Events
     "OceanusEvent",
     "StatusChangedData",
+    "ProgramNameChangedData",
     "ProgramTextChangedData",
     "FrequencyChangedData",
     "ServiceUpdatedData",

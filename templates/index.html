@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Oceanus Web UI</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
+
+    :root {
+      --bg0: #f4f2e9;
+      --bg1: #e7dfcf;
+      --ink: #1d2a2a;
+      --muted: #5d6a68;
+      --panel: rgba(255, 255, 255, 0.68);
+      --line: rgba(21, 43, 44, 0.16);
+      --accent: #006d77;
+      --accent2: #f4a261;
+      --danger: #bc4749;
+      --ok: #2a9d8f;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.10);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Space Grotesk', sans-serif;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 10% 0%, rgba(244, 162, 97, 0.23), transparent 36%),
+        radial-gradient(circle at 90% 100%, rgba(0, 109, 119, 0.20), transparent 36%),
+        linear-gradient(135deg, var(--bg0), var(--bg1));
+      padding: 18px;
+    }
+
+    .layout {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 1.2fr 0.9fr;
+      gap: 16px;
+    }
+
+    .panel {
+      border: 1px solid var(--line);
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .panel-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .title {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: 0.03em;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--muted);
+      box-shadow: 0 0 0 0 rgba(42, 157, 143, 0.5);
+    }
+
+    .status-dot.playing {
+      background: var(--ok);
+      animation: pulse 1.8s infinite;
+    }
+
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(42, 157, 143, 0.45); }
+      70% { box-shadow: 0 0 0 10px rgba(42, 157, 143, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(42, 157, 143, 0); }
+    }
+
+    .controls {
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    button, input {
+      font: inherit;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+
+    button {
+      padding: 10px 14px;
+      background: white;
+      color: var(--ink);
+      cursor: pointer;
+      transition: transform .12s ease, border-color .12s ease, background .12s ease;
+    }
+
+    button:hover { transform: translateY(-1px); border-color: var(--accent); }
+    button:active { transform: translateY(0); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.warn { background: var(--danger); color: #fff; border-color: var(--danger); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    button:disabled:hover { border-color: var(--line); }
+
+    .field {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    .field input {
+      width: 110px;
+      padding: 10px;
+      background: #fff;
+    }
+
+    .playlist {
+      max-height: 520px;
+      overflow: auto;
+      padding: 8px;
+    }
+
+    .station {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 12px;
+      margin-bottom: 6px;
+      display: grid;
+      grid-template-columns: 46px 42px 1fr;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.72);
+      color: var(--ink);
+    }
+
+    .station:hover { background: rgba(255, 255, 255, 0.96); }
+    .station.active { background: rgba(0, 109, 119, 0.14); border: 1px solid rgba(0, 109, 119, 0.4); }
+
+    .idx {
+      font-family: 'IBM Plex Mono', monospace;
+      color: var(--muted);
+      font-size: 12px;
+      align-self: center;
+    }
+
+    .station-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      object-fit: cover;
+      align-self: center;
+      border: 1px solid rgba(21, 43, 44, 0.16);
+      background: #f0ece1;
+    }
+
+    .station-main {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .station-ensemble {
+      color: var(--muted);
+      font-size: 12px;
+      font-family: 'IBM Plex Mono', monospace;
+    }
+
+    .meta-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .now-art {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid rgba(21, 43, 44, 0.16);
+      background: #f0ece1;
+      display: block;
+    }
+
+    .meta {
+      padding: 14px 16px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .kv {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.72);
+      padding: 9px 10px;
+    }
+
+    .k {
+      color: var(--muted);
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .v {
+      font-size: 14px;
+      min-height: 19px;
+      word-break: break-word;
+    }
+
+    .full { grid-column: 1 / -1; }
+
+    .footer {
+      padding: 10px 16px 14px;
+      color: var(--muted);
+      font-size: 12px;
+      font-family: 'IBM Plex Mono', monospace;
+    }
+
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+      .field { margin-left: 0; width: 100%; justify-content: flex-start; }
+      .playlist { max-height: 340px; }
+      .meta { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <section class="panel">
+      <div class="panel-head">
+        <h1 class="title">Station Playlist</h1>
+        <div id="statusDot" class="status-dot" title="playback status"></div>
+      </div>
+      <div class="controls">
+        <button id="scanBtn" class="primary">Scan</button>
+        <div class="field" id="fmField" style="display:none;">
+          <label for="fmInput">FM MHz</label>
+          <input id="fmInput" type="number" step="0.1" min="64" max="108" value="99.5" />
+          <button id="fmTuneBtn">Tune</button>
+        </div>
+      </div>
+      <div id="playlist" class="playlist"></div>
+      <div class="footer" id="hint">Ready.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="title" style="font-size:18px;">Now Playing Metadata</h2>
+        <div class="meta-head-actions">
+          <button id="stopBtn" class="warn" disabled>Stop</button>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="kv"><div class="k">Mode</div><div id="mMode" class="v">-</div></div>
+        <div class="kv"><div class="k">Status</div><div id="mStatus" class="v">-</div></div>
+        <div class="kv"><div class="k">Index</div><div id="mIndex" class="v">-</div></div>
+        <div class="kv"><div class="k">Signal</div><div id="mSignal" class="v">-</div></div>
+        <div class="kv full"><div class="k">Station</div><div id="mName" class="v">-</div></div>
+        <div class="kv full"><div class="k">Ensemble</div><div id="mEnsemble" class="v">-</div></div>
+        <div class="kv full"><div class="k">Program Text</div><div id="mText" class="v">-</div></div>
+        <div class="kv"><div class="k">Program Type</div><div id="mType" class="v">-</div></div>
+        <div class="kv"><div class="k">FM Frequency</div><div id="mFreq" class="v">-</div></div>
+        <div id="mArtCard" class="kv full">
+          <div class="k">Now Playing Art</div>
+          <img id="mArt" class="now-art" alt="Now playing cover art" />
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      stations: [],
+      playIndex: null,
+      mode: 'DAB',
+      scanning: false,
+      status: 'STOP'
+    };
+
+    const el = {
+      playlist: document.getElementById('playlist'),
+      hint: document.getElementById('hint'),
+      scanBtn: document.getElementById('scanBtn'),
+      stopBtn: document.getElementById('stopBtn'),
+      fmField: document.getElementById('fmField'),
+      fmInput: document.getElementById('fmInput'),
+      fmTuneBtn: document.getElementById('fmTuneBtn'),
+      statusDot: document.getElementById('statusDot'),
+      mMode: document.getElementById('mMode'),
+      mStatus: document.getElementById('mStatus'),
+      mIndex: document.getElementById('mIndex'),
+      mArtCard: document.getElementById('mArtCard'),
+      mArt: document.getElementById('mArt'),
+      mSignal: document.getElementById('mSignal'),
+      mName: document.getElementById('mName'),
+      mEnsemble: document.getElementById('mEnsemble'),
+      mText: document.getElementById('mText'),
+      mType: document.getElementById('mType'),
+      mFreq: document.getElementById('mFreq')
+    };
+
+    const setHint = (msg) => { el.hint.textContent = msg; };
+
+    function hashString(input) {
+      let hash = 0;
+      for (let i = 0; i < input.length; i += 1) {
+        hash = ((hash << 5) - hash) + input.charCodeAt(i);
+        hash |= 0;
+      }
+      return Math.abs(hash);
+    }
+
+    function stationInitials(name) {
+      const words = String(name || 'ST').trim().split(/\s+/).filter(Boolean);
+      if (!words.length) {
+        return 'ST';
+      }
+      if (words.length === 1) {
+        return words[0].slice(0, 2).toUpperCase();
+      }
+      return (words[0][0] + words[1][0]).toUpperCase();
+    }
+
+    function logoDataUri(name) {
+      const seed = hashString(String(name || 'station'));
+      const hueA = seed % 360;
+      const hueB = (hueA + 45) % 360;
+      const initials = stationInitials(name);
+      const svg = `
+        <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80' viewBox='0 0 80 80'>
+          <defs>
+            <linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>
+              <stop offset='0%' stop-color='hsl(${hueA},70%,55%)'/>
+              <stop offset='100%' stop-color='hsl(${hueB},70%,45%)'/>
+            </linearGradient>
+          </defs>
+          <rect width='80' height='80' rx='16' fill='url(#g)'/>
+          <text x='40' y='49' text-anchor='middle' font-family='Space Grotesk, sans-serif' font-size='26' font-weight='700' fill='white'>${initials}</text>
+        </svg>
+      `;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    function artDataUri(name, ensemble) {
+      const title = String(name || 'No Station');
+      const subtitle = String(ensemble || 'Oceanus Radio');
+      const seed = hashString(`${title}__${subtitle}`);
+      const hueA = seed % 360;
+      const hueB = (hueA + 55) % 360;
+      const initials = stationInitials(title);
+      const safeTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const safeSubtitle = subtitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const svg = `
+        <svg xmlns='http://www.w3.org/2000/svg' width='1280' height='720' viewBox='0 0 1280 720'>
+          <defs>
+            <linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'>
+              <stop offset='0%' stop-color='hsl(${hueA},72%,52%)'/>
+              <stop offset='100%' stop-color='hsl(${hueB},72%,38%)'/>
+            </linearGradient>
+          </defs>
+          <rect width='1280' height='720' fill='url(#bg)'/>
+          <circle cx='1080' cy='130' r='160' fill='rgba(255,255,255,0.16)'/>
+          <circle cx='160' cy='640' r='180' fill='rgba(255,255,255,0.10)'/>
+          <rect x='80' y='80' width='180' height='180' rx='30' fill='rgba(255,255,255,0.23)'/>
+          <text x='170' y='190' text-anchor='middle' font-family='Space Grotesk, sans-serif' font-size='86' font-weight='700' fill='white'>${initials}</text>
+          <text x='80' y='480' font-family='Space Grotesk, sans-serif' font-size='76' font-weight='700' fill='white'>${safeTitle}</text>
+          <text x='80' y='548' font-family='IBM Plex Mono, monospace' font-size='34' fill='rgba(255,255,255,0.95)'>${safeSubtitle}</text>
+        </svg>
+      `;
+      return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        method: options.method || 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        body: options.body ? JSON.stringify(options.body) : undefined
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function renderPlaylist() {
+      if (!state.stations.length) {
+        const msg = state.scanning
+          ? 'Scanning in progress... playlist will refresh when complete.'
+          : 'No stations loaded. Try Scan.';
+        el.playlist.innerHTML = `<div style="padding:10px;color:#5d6a68;">${msg}</div>`;
+        return;
+      }
+      el.playlist.innerHTML = '';
+      state.stations.forEach((s) => {
+        const btn = document.createElement('button');
+        btn.className = `station ${state.playIndex === s.index ? 'active' : ''}`;
+        const ensemble = s.ensemble_name || '-';
+        const logoSrc = s.logo_url || logoDataUri(s.name);
+        btn.innerHTML = `
+          <div class="idx">#${String(s.index).padStart(2, '0')}</div>
+          <img class="station-logo" src="${logoSrc}" alt="${s.name} logo" loading="lazy" />
+          <div class="station-main">
+            <div>${s.name}</div>
+            <div class="station-ensemble">${ensemble}</div>
+          </div>
+        `;
+        btn.addEventListener('click', async () => {
+          try {
+            setHint(`Tuning to #${s.index}...`);
+            await api('/api/tune', { method: 'POST', body: { index: s.index } });
+            await refreshAll();
+          } catch (err) {
+            setHint(`Tune failed: ${err.message}`);
+          }
+        });
+        el.playlist.appendChild(btn);
+      });
+    }
+
+    function renderMeta(meta) {
+      state.mode = meta.mode;
+      state.playIndex = meta.play_index;
+      state.scanning = !!meta.scanning;
+      state.status = meta.play_status;
+      const hasTunedStation = meta.play_index !== null && meta.play_index !== undefined;
+
+      el.fmField.style.display = state.mode === 'FM' ? 'flex' : 'none';
+      el.scanBtn.disabled = state.scanning;
+      el.stopBtn.disabled = state.status !== 'PLAYING';
+      el.mArtCard.style.display = hasTunedStation ? 'block' : 'none';
+      el.statusDot.className = `status-dot ${state.status === 'PLAYING' ? 'playing' : ''}`;
+
+      el.mMode.textContent = meta.mode || '-';
+      el.mStatus.textContent = meta.play_status || '-';
+      el.mIndex.textContent = (meta.play_index ?? '-') + '';
+      if (hasTunedStation) {
+        el.mArt.src = meta.art_url || artDataUri(meta.program_name, meta.ensemble_name);
+      } else {
+        el.mArt.removeAttribute('src');
+      }
+      el.mSignal.textContent = meta.signal_quality ?? '-';
+      el.mName.textContent = meta.program_name || '-';
+      el.mEnsemble.textContent = meta.ensemble_name || '-';
+      el.mText.textContent = meta.program_text || '-';
+      el.mType.textContent = meta.program_type || '-';
+      el.mFreq.textContent = meta.fm_frequency_mhz || '-';
+    }
+
+    async function refreshStations() {
+      const data = await api('/api/stations');
+      state.stations = data.stations || [];
+      renderPlaylist();
+    }
+
+    async function refreshState() {
+      const data = await api('/api/state');
+      renderMeta(data.state || {});
+    }
+
+    async function refreshAll() {
+      await Promise.all([refreshState(), refreshStations()]);
+      setHint(state.scanning ? 'Scanning in progress...' : `Mode ${state.mode}, status ${state.status}`);
+    }
+
+    el.scanBtn.addEventListener('click', async () => {
+      try {
+        setHint('');
+        state.scanning = true;
+        state.stations = [];
+        state.playIndex = null;
+        renderPlaylist();
+        await api('/api/scan', { method: 'POST' });
+        await refreshState();
+      } catch (err) {
+        setHint(`Scan failed: ${err.message}`);
+      }
+    });
+
+    el.stopBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/stop', { method: 'POST' });
+        await refreshState();
+        setHint('Playback stopped');
+      } catch (err) {
+        setHint(`Stop failed: ${err.message}`);
+      }
+    });
+
+    el.fmTuneBtn.addEventListener('click', async () => {
+      const freq = Number(el.fmInput.value);
+      if (!Number.isFinite(freq)) {
+        setHint('Enter a valid FM frequency.');
+        return;
+      }
+      try {
+        setHint(`Tuning FM ${freq.toFixed(1)} MHz...`);
+        await api('/api/tune/fm', { method: 'POST', body: { frequency_mhz: freq } });
+        await refreshState();
+      } catch (err) {
+        setHint(`FM tune failed: ${err.message}`);
+      }
+    });
+
+    refreshAll().catch((err) => setHint(`Startup error: ${err.message}`));
+    setInterval(() => {
+      refreshState().catch(() => {});
+      refreshStations().catch(() => {});
+    }, 1400);
+  </script>
+</body>
+</html>

@@ -57,6 +57,12 @@ class ProgramTextChangedData:
 
 
 @dataclass(frozen=True)
+class ProgramNameChangedData:
+    play_index: int | None = None
+    program_name: str | None = None
+
+
+@dataclass(frozen=True)
 class FrequencyChangedData:
     play_index: int | None = None
     program_name: str | None = None
