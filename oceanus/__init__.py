@@ -1,12 +1,16 @@
 """Oceanus DAB module Python client library."""
 
 from oceanus.client import OceanusClient
+from oceanus.manager import RadioEvent, RadioManager, StationInfo
 from oceanus.events import (
+    DlsCommandChangedData,
     FrequencyChangedData,
+    MotDebugData,
+    MotDataGroupChunk,
+    MotObjectData,
     OceanusEvent,
     ProgramNameChangedData,
     ProgramTextChangedData,
-    ServiceMetadataSnapshot,
     SignalQualityChangedData,
     ServiceUpdatedData,
     StatusChangedData,
@@ -36,7 +40,11 @@ from oceanus.protocol import (
 from oceanus.transport import OceanusTransport, SerialPortInfo, SerialSettings
 
 __all__ = [
-    # Client
+    # Manager (high-level API)
+    "RadioManager",
+    "RadioEvent",
+    "StationInfo",
+    # Client (low-level API)
     "OceanusClient",
     "OceanusTransport",
     "SerialPortInfo",
@@ -46,9 +54,12 @@ __all__ = [
     "StatusChangedData",
     "ProgramNameChangedData",
     "ProgramTextChangedData",
+    "DlsCommandChangedData",
+    "MotDebugData",
+    "MotDataGroupChunk",
+    "MotObjectData",
     "FrequencyChangedData",
     "ServiceUpdatedData",
-    "ServiceMetadataSnapshot",
     "SignalQualityChangedData",
     # Models
     "PlaybackStatus",

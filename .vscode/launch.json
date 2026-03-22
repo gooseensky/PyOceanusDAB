@@ -33,7 +33,10 @@
         "COM5",
         "--baudrate",
         "115200",
-        "--skip-scan"
+        "--skip-scan",
+        "--mot-debug",
+        "--tune-index",
+        "30"
       ]
     }
   ]

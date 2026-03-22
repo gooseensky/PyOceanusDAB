@@ -1,22 +1,21 @@
 import argparse
+import hashlib
+from pathlib import Path
+import threading
 import time
 
 from oceanus import (
-    FrequencyChangedData,
-    Mode,
-    OceanusClient,
+    DlsCommandChangedData,
     OceanusError,
-    OceanusEvent,
     PlayingStatus,
-    ProgramTextChangedData,
-    ProgramNameVariant,
-    SignalQualityChangedData,
-    ServiceUpdatedData,
-    StatusChangedData,
+    RadioEvent,
+    RadioManager,
+    StationInfo,
 )
 from oceanus.transport import OceanusTransport, SerialSettings
 
 DEFAULT_PORT = "COM5"
+MOT_OUTPUT_DIR = Path(__file__).resolve().parent / "assets" / "mot"
 
 
 def choose_port(preferred_port: str = DEFAULT_PORT) -> str:
@@ -42,28 +41,63 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Skip station scan on startup",
     )
+    parser.add_argument(
+        "--mot-debug",
+        action="store_true",
+        help="Print raw MOT/DLS diagnostic events while tuned",
+    )
+    parser.add_argument(
+        "--tune-index",
+        type=int,
+        help="Tune directly to this station index after startup",
+    )
     return parser.parse_args()
 
 
-def _safe_program_name(client: OceanusClient, index: int) -> str:
-    try:
-        name = client.stream.program_name(index, variant=ProgramNameVariant.LONG)
-        return name if name else "<unnamed>"
-    except OceanusError:
-        return "<unavailable>"
+def _detect_image_type(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if data.startswith(b"BM"):
+        return "bmp"
+    return None
 
 
-def _safe_ensemble_name(client: OceanusClient, index: int) -> str:
-    try:
-        name = client.stream.ensemble_name(index, variant=ProgramNameVariant.LONG)
-        return name if name else "<unknown ensemble>"
-    except OceanusError:
-        return "<unavailable>"
+def _slugify(value: str) -> str:
+    collapsed = "-".join(value.strip().lower().split())
+    sanitized = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in collapsed)
+    compact = sanitized.strip("-")
+    return compact or "station"
 
 
-def _choose_station_index(total_programs: int) -> int:
+def _save_mot_object(
+    *,
+    station: StationInfo | None,
+    transport_id: int,
+    body_bytes: bytes,
+    image_type: str | None,
+) -> Path:
+    MOT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    suffix = image_type or "bin"
+    station_label = "station"
+    if station is not None and station.name:
+        station_label = _slugify(station.name)
+
+    digest = hashlib.sha1(body_bytes).hexdigest()[:10]
+    target = MOT_OUTPUT_DIR / f"{station_label}-tid{transport_id}-{digest}.{suffix}"
+    if not target.exists() or target.read_bytes() != body_bytes:
+        target.write_bytes(body_bytes)
+    return target
+
+
+def _choose_station_index(total: int) -> int:
     while True:
-        raw = input(f"\nSelect station index (0-{total_programs - 1}): ").strip()
+        raw = input(f"\nSelect station index (0-{total - 1}): ").strip()
         if not raw:
             print("Please enter a number.")
             continue
@@ -72,84 +106,79 @@ def _choose_station_index(total_programs: int) -> int:
         except ValueError:
             print("Invalid input, please enter a number.")
             continue
-        if 0 <= value < total_programs:
+        if 0 <= value < total:
             return value
-        print(f"Out of range. Choose a value between 0 and {total_programs - 1}.")
+        print(f"Out of range. Choose a value between 0 and {total - 1}.")
 
 
-def _wait_for_scan_completion(
-    client: OceanusClient,
-    timeout_seconds: float = 90.0,
-    poll_seconds: float = 1.0,
-) -> None:
-    """Wait for SEARCHING to start, then wait until status leaves SEARCHING."""
-    deadline = time.time() + timeout_seconds
-    last_status: PlayingStatus | None = None
-    scan_started = False
-
-    while time.time() < deadline:
-        try:
-            status = client.stream.play_status()
-            current_status = status.status
-        except OceanusError:
-            # Keep waiting; some devices may transiently reject status during scan.
-            time.sleep(poll_seconds)
-            pass
-            continue
-
-        if current_status != last_status:
-            last_status = current_status
-
-        if not scan_started:
-            if current_status == PlayingStatus.SEARCHING:
-                scan_started = True
-            else:
-                time.sleep(poll_seconds)
-                continue
-
-        if scan_started and current_status != PlayingStatus.SEARCHING:
-            print(f"Station scan completed (status={current_status.name}).")
-            return
-
-        time.sleep(poll_seconds)
-
-    last_name = last_status.name if last_status is not None else "UNKNOWN"
-    print(f"Station scan wait timed out; last status: {last_name}. Continuing.")
-
-
-def _print_now_playing_snapshot(client: OceanusClient) -> None:
-    """Best-effort one-shot metadata print for current playback."""
-    try:
-        text = client.stream.program_text()
-        if text:
-            print(f"[info] Radio text -> {text}")
-    except OceanusError:
-        # Many stations don't publish DLS text or it may be temporarily unavailable.
-        pass
-
-    try:
-        quality = client.stream.signal_quality()
-        print(f"[info] Signal quality -> {quality}")
-    except OceanusError:
-        # Some modes / firmwares can reject quality queries.
-        pass
-
-
-def _event_label(event: OceanusEvent) -> str:
-    aliases = {
-        OceanusEvent.STATUS_CHANGED: "onPlaybackStatusChanged",
-    }
-    if event in aliases:
-        return aliases[event]
-
-    parts = event.name.lower().split("_")
-    camel = parts[0] + "".join(word.capitalize() for word in parts[1:])
+def _event_label(event: RadioEvent) -> str:
+    parts = event.value.split("_")
+    camel = parts[0] + "".join(w.capitalize() for w in parts[1:])
     return f"on{camel[0].upper()}{camel[1:]}"
 
 
-def _print_event(event: OceanusEvent, message: str) -> None:
-    # Start on a fresh line so async event output doesn't collide with input prompts.
-    print(f"\n{_event_label(event):<24} | {message}", flush=True)
+def _print_event(event: RadioEvent, message: str) -> None:
+    print(f"{_event_label(event):<24} | {message}", flush=True)
+
+
+def _format_mot_debug(data: DlsCommandChangedData) -> str | None:
+    debug = data.mot_debug
+    if debug is None:
+        return None
+
+    parts: list[str] = []
+    if debug.object_transport_id is not None:
+        parts.append(f"motTid={debug.object_transport_id}")
+    if debug.data_group_type is not None:
+        parts.append(f"dgType={debug.data_group_type}")
+    if debug.selected_user_app_type is not None:
+        parts.append(f"app=0x{debug.selected_user_app_type:04x}")
+    if debug.advertised_user_app_types:
+        advertised = ",".join(f"0x{value:04x}" for value in debug.advertised_user_app_types)
+        parts.append(f"advertised=[{advertised}]")
+    if debug.packet_raw_length is not None:
+        parts.append(f"rawlen={debug.packet_raw_length}")
+    if debug.raw_payload_size:
+        parts.append(f"payload={debug.raw_payload_size}B")
+    if debug.repeated_payload_count > 1:
+        parts.append(f"repeat=x{debug.repeated_payload_count}")
+
+    if debug.waiting_for_last_serial:
+        parts.append("group=waiting-last-serial")
+    elif not debug.group_complete and debug.last_serial_index is not None:
+        missing = ",".join(str(idx) for idx in debug.missing_serial_indexes) or "none"
+        parts.append(f"group=missing serials<{missing}> of 0..{debug.last_serial_index}")
+    elif debug.group_complete:
+        parts.append("group=complete")
+
+    if debug.crc_ok is True:
+        parts.append(f"crc=ok(0x{debug.received_crc:04x})")
+    elif debug.crc_ok is False:
+        if debug.computed_crc is not None and debug.received_crc is not None:
+            parts.append(
+                f"crc=bad(calc=0x{debug.computed_crc:04x} recv=0x{debug.received_crc:04x})"
+            )
+        else:
+            parts.append("crc=bad")
+
+    parts.append(
+        "header="
+        f"{debug.header_segments_collected}"
+        f"/{'?' if debug.header_last_index is None else debug.header_last_index + 1}"
+        f"{' ready' if debug.header_complete else ''}"
+    )
+    parts.append(
+        "body="
+        f"{debug.body_segments_collected}"
+        f"/{'?' if debug.body_last_index is None else debug.body_last_index + 1}"
+        f"{' ready' if debug.body_complete else ''}"
+    )
+    if debug.object_ready:
+        parts.append("object=ready")
+    if debug.raw_payload_prefix_hex:
+        parts.append(f"raw={debug.raw_payload_prefix_hex}")
+
+    return " ".join(parts)
 
 
 def main() -> None:
@@ -157,77 +186,96 @@ def main() -> None:
     port = choose_port(preferred_port=args.port)
     print(f"\nOpening {port} @ {args.baudrate}...")
 
-    client = OceanusClient(port, settings=SerialSettings(baudrate=args.baudrate))
+    manager = RadioManager(port, settings=SerialSettings(baudrate=args.baudrate))
 
-    @client.on(OceanusEvent.STATUS_CHANGED)
-    def on_status(data: StatusChangedData):
-        _print_event(OceanusEvent.STATUS_CHANGED, f"status -> {data.status.name}")
+    @manager.on(RadioEvent.STATUS_CHANGED)
+    def on_status(status: PlayingStatus) -> None:
+        _print_event(RadioEvent.STATUS_CHANGED, f"status -> {status.name}")
 
-    @client.on(OceanusEvent.PROGRAM_TEXT_CHANGED)
-    def on_program_text(data: ProgramTextChangedData):
-        if data.program_text:
-            _print_event(OceanusEvent.PROGRAM_TEXT_CHANGED, f"program text -> {data.program_text}")
-
-    @client.on(OceanusEvent.FREQUENCY_CHANGED)
-    def on_frequency_change(data: FrequencyChangedData):
-        if data.play_index is not None and data.program_name:
-            _print_event(
-                OceanusEvent.FREQUENCY_CHANGED,
-                f"frequency changed -> [{data.play_index:02d}] {data.program_name}",
-            )
-            _print_now_playing_snapshot(client)
-            return
-        if data.play_index is not None:
-            _print_event(
-                OceanusEvent.FREQUENCY_CHANGED,
-                f"frequency changed -> index {data.play_index}",
-            )
-            _print_now_playing_snapshot(client)
-            return
-        _print_event(OceanusEvent.FREQUENCY_CHANGED, "frequency changed")
-        _print_now_playing_snapshot(client)
-
-    @client.on(OceanusEvent.SERVICE_UPDATED)
-    def on_service_updated(data: ServiceUpdatedData):
-        total = data.total_programs
-        index = data.play_index
-        name = data.program_name
-        parts = []
-        if total is not None:
-            parts.append(f"total={total}")
-        if index is not None:
-            parts.append(f"index={index}")
-        if name:
-            parts.append(f"name={name}")
-        details = ", ".join(parts) if parts else "details unavailable"
-        _print_event(OceanusEvent.SERVICE_UPDATED, f"service updated -> {details}")
-        _print_now_playing_snapshot(client)
-
-    @client.on(OceanusEvent.SIGNAL_QUALITY_CHANGED)
-    def on_signal_quality_changed(data: SignalQualityChangedData):
+    @manager.on(RadioEvent.STATION_CHANGED)
+    def on_station(station: StationInfo) -> None:
         _print_event(
-            OceanusEvent.SIGNAL_QUALITY_CHANGED,
-            f"signal quality -> {data.signal_quality}",
+            RadioEvent.STATION_CHANGED,
+            f"[{station.index:02d}] {station.name} ({station.ensemble})",
         )
 
-    with client:
-        client.initialize()
+    @manager.on(RadioEvent.PROGRAM_TEXT)
+    def on_program_text(text: str) -> None:
+        if text:
+            _print_event(RadioEvent.PROGRAM_TEXT, f"program text -> {text}")
 
+    @manager.on(RadioEvent.MOT_UPDATED)
+    def on_mot_update(data: DlsCommandChangedData) -> None:
+        if args.mot_debug and data.mot_chunk is not None:
+            chunk = data.mot_chunk
+            if chunk.packet_mode and chunk.wrapper_type is not None:
+                chunk_label = (
+                    f"chunk: wrapper={chunk.wrapper_type} "
+                    f"app=0x{chunk.transport_id:04x} "
+                    f"dgType={chunk.data_group_type} "
+                    f"seg={chunk.segment_index}"
+                    f"{'*' if chunk.is_last_segment else ''} "
+                    f"serial={chunk.serial_index}"
+                    f"{'*' if chunk.is_last_serial else ''} "
+                    f"bytes={len(chunk.data)}"
+                )
+            else:
+                chunk_label = (
+                    f"chunk: type={chunk.data_group_type} "
+                    f"tid={chunk.transport_id} seg={chunk.segment_index}"
+                    f"{'*' if chunk.is_last_segment else ''} "
+                    f"serial={chunk.serial_index}"
+                    f"{'*' if chunk.is_last_serial else ''} "
+                    f"bytes={len(chunk.data)}"
+                )
+            _print_event(
+                RadioEvent.MOT_UPDATED,
+                chunk_label,
+            )
+
+        if args.mot_debug:
+            debug_text = _format_mot_debug(data)
+            if debug_text:
+                _print_event(RadioEvent.MOT_UPDATED, f"debug: {debug_text}")
+
+        if data.mot_object is not None:
+            obj = data.mot_object
+            image_type = _detect_image_type(obj.body_bytes)
+            saved_path = _save_mot_object(
+                station=manager.current_station,
+                transport_id=obj.transport_id,
+                body_bytes=obj.body_bytes,
+                image_type=image_type,
+            )
+            hint = f" image={image_type}" if image_type else ""
+            _print_event(
+                RadioEvent.MOT_UPDATED,
+                (
+                    f"object ready: tid={obj.transport_id} "
+                    f"header={len(obj.header_bytes)}B body={len(obj.body_bytes)}B "
+                    f"bodyType={obj.body_data_group_type}{hint} saved={saved_path}"
+                ),
+            )
+
+    if args.mot_debug:
+        print("MOT debug mode enabled: listening for DLS/MOT events.")
+
+    with manager:
         if not args.skip_scan:
             print("Starting station scan...")
-            client.stream.auto_search()
-            _wait_for_scan_completion(client)
-            # Some firmware revisions keep playing the last tuned result after scan.
-            # Force idle state so user selection is the only tune action.
-            client.stream.stop()
-            try:
-                status = client.stream.play_status()
-                _print_event(OceanusEvent.STATUS_CHANGED, f"status -> {status.status.name}")
-            except OceanusError:
-                _print_event(OceanusEvent.STATUS_CHANGED, "status -> STOP")
-            print("Scan finished. Playback stopped.")
+            scan_done = threading.Event()
 
-        total_programs = client.stream.total_programs()
+            @manager.on(RadioEvent.SCAN_COMPLETE)
+            def on_scan_complete(total: int) -> None:
+                print(f"\nScan complete — {total} station(s) found.")
+                scan_done.set()
+
+            manager.scan()
+            if not scan_done.wait(timeout=90.0):
+                print("Scan wait timed out. Continuing with available stations.")
+
+        stations = manager.get_station_list()
+        total_programs = len(stations)
         print(f"Total programs: {total_programs}")
 
         if total_programs <= 0:
@@ -235,26 +283,30 @@ def main() -> None:
             return
 
         print("\nStation list:")
-        for index in range(total_programs):
-            name = _safe_program_name(client, index)
-            ensemble = _safe_ensemble_name(client, index)
-            print(f"  [{index:02d}] {name}  |  Ensemble: {ensemble}")
+        for s in stations:
+            print(f"  [{s.index:02d}] {s.name}  |  Ensemble: {s.ensemble}")
 
-        station_index = _choose_station_index(total_programs)
-        station_name = _safe_program_name(client, station_index)
+        if args.tune_index is not None:
+            if not (0 <= args.tune_index < total_programs):
+                raise SystemExit(
+                    f"--tune-index out of range: {args.tune_index} (expected 0..{total_programs - 1})"
+                )
+            station_index = args.tune_index
+            print(f"Auto-selected station index from CLI: {station_index}")
+        else:
+            station_index = _choose_station_index(total_programs)
+
+        station_name = stations[station_index].name
         print(f"\nTuning to [{station_index:02d}] {station_name}...")
-        client.stream.play(Mode.DAB, station_index)
-        _print_now_playing_snapshot(client)
-
-        print("Tuned. Listening for update events...")
-        print("Press Ctrl+C to stop.")
+        manager.tune(station_index)
+        
         try:
             while True:
                 time.sleep(1.0)
         except KeyboardInterrupt:
             print("Stopping on user request.")
 
-        client.stream.stop()
+        manager.stop_playback()
         print("Playback stopped.")
 
 

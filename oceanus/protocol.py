@@ -12,6 +12,7 @@ DEFAULT_SESSION_ID = 0x00
 class CommandType(IntEnum):
     SYSTEM = 0x00
     STREAM = 0x01
+    MOT = 0x03
     GPIO = 0x08
 
 
@@ -60,8 +61,17 @@ class StreamCommand(IntEnum):
     GET_PROGRAM_NAME = 0x2D
     GET_PROGRAM_TEXT = 0x2E
     GET_ENSEMBLE_NAME = 0x41
+    GET_DLS_CMD = 0x43
     GET_SIGNAL_QUALITY = 0x48
     GET_PROGRAM_INFO = 0x49
+
+
+class MotCommand(IntEnum):
+    GET_MOT_DATA = 0x00
+    GET_SERVICE_APPLICATION_TYPE = 0x01
+    SET_USER_APP_TYPE = 0x02
+    RETRANSMIT_GROUP = 0x02
+    GET_PACKET_RAW_LENGTH = 0x03
 
 
 class GpioCommand(IntEnum):

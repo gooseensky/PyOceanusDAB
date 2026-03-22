@@ -43,6 +43,56 @@
       gap: 16px;
     }
 
+    .mode-topbar {
+      max-width: 1120px;
+      margin: 0 auto 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      padding: 10px 12px;
+    }
+
+    .mode-topbar-title {
+      color: var(--ink);
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      text-transform: none;
+      letter-spacing: 0.03em;
+    }
+
+    .mode-toggle {
+      display: inline-flex;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.62);
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+    }
+
+    .mode-btn {
+      min-width: 72px;
+      text-align: center;
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+
+    .mode-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
     .panel {
       border: 1px solid var(--line);
       background: var(--panel);
@@ -187,13 +237,25 @@
     }
 
     .now-art {
-      width: 100%;
-      aspect-ratio: 16 / 9;
+      width: min(100%, 420px);
+      aspect-ratio: 1 / 1;
       object-fit: cover;
       border-radius: 10px;
       border: 1px solid rgba(21, 43, 44, 0.16);
       background: #f0ece1;
       display: block;
+      margin: 0 auto;
+    }
+
+    .now-logo {
+      width: min(100%, 240px);
+      aspect-ratio: 1 / 1;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid rgba(21, 43, 44, 0.16);
+      background: #f0ece1;
+      display: block;
+      margin: 0 auto;
     }
 
     .meta {
@@ -225,6 +287,18 @@
       word-break: break-word;
     }
 
+    .rtp-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .rtp-controls button {
+      padding: 8px 11px;
+      font-size: 13px;
+    }
+
     .full { grid-column: 1 / -1; }
 
     .footer {
@@ -243,11 +317,18 @@
   </style>
 </head>
 <body>
+  <div class="mode-topbar">
+    <div class="mode-topbar-title">Playback Mode</div>
+    <div class="mode-toggle" role="tablist" aria-label="Playback mode toggle">
+      <button id="modeDabBtn" class="mode-btn active" role="tab" aria-selected="true">DAB</button>
+      <button id="modeFmBtn" class="mode-btn" role="tab" aria-selected="false">FM</button>
+    </div>
+  </div>
+
   <div class="layout">
     <section class="panel">
       <div class="panel-head">
-        <h1 class="title">Station Playlist</h1>
-        <div id="statusDot" class="status-dot" title="playback status"></div>
+        <h1 class="title">Stations</h1>
       </div>
       <div class="controls">
         <button id="scanBtn" class="primary">Scan</button>
@@ -258,13 +339,14 @@
         </div>
       </div>
       <div id="playlist" class="playlist"></div>
-      <div class="footer" id="hint">Ready.</div>
+      <div class="footer" id="hint"></div>
     </section>
 
     <section class="panel">
       <div class="panel-head">
-        <h2 class="title" style="font-size:18px;">Now Playing Metadata</h2>
+        <h2 class="title" style="font-size:18px;">Now Playing</h2>
         <div class="meta-head-actions">
+          <div id="statusDot" class="status-dot" title="playback status"></div>
           <button id="stopBtn" class="warn" disabled>Stop</button>
         </div>
       </div>
@@ -278,9 +360,27 @@
         <div class="kv full"><div class="k">Program Text</div><div id="mText" class="v">-</div></div>
         <div class="kv"><div class="k">Program Type</div><div id="mType" class="v">-</div></div>
         <div class="kv"><div class="k">FM Frequency</div><div id="mFreq" class="v">-</div></div>
-        <div id="mArtCard" class="kv full">
+        <div id="mLogoCard" class="kv">
+          <div class="k">Station Logo</div>
+          <img id="mLogo" class="now-logo" alt="Station logo" />
+        </div>
+        <div id="mArtCard" class="kv">
           <div class="k">Now Playing Art</div>
           <img id="mArt" class="now-art" alt="Now playing cover art" />
+        </div>
+        <div class="kv full">
+          <div class="k">RTP Test Stream</div>
+          <div id="mRtpState" class="v">stopped</div>
+          <div id="mRtpTarget" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">-</div>
+          <div id="mRtpVol" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">-</div>
+          <div id="mRtpPreview" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">local preview: stopped</div>
+          <div class="rtp-controls">
+            <button id="rtpStartBtn" class="primary">RTP Start</button>
+            <button id="rtpStopBtn">RTP Stop</button>
+            <button id="rtpMuteBtn">Mute</button>
+            <button id="rtpVolDownBtn">Vol -</button>
+            <button id="rtpVolUpBtn">Vol +</button>
+          </div>
         </div>
       </div>
     </section>
@@ -292,12 +392,16 @@
       playIndex: null,
       mode: 'DAB',
       scanning: false,
-      status: 'STOP'
+      status: 'STOP',
+      artRevision: 0,
+      rtp: null,
     };
 
     const el = {
       playlist: document.getElementById('playlist'),
       hint: document.getElementById('hint'),
+      modeDabBtn: document.getElementById('modeDabBtn'),
+      modeFmBtn: document.getElementById('modeFmBtn'),
       scanBtn: document.getElementById('scanBtn'),
       stopBtn: document.getElementById('stopBtn'),
       fmField: document.getElementById('fmField'),
@@ -307,6 +411,8 @@
       mMode: document.getElementById('mMode'),
       mStatus: document.getElementById('mStatus'),
       mIndex: document.getElementById('mIndex'),
+      mLogoCard: document.getElementById('mLogoCard'),
+      mLogo: document.getElementById('mLogo'),
       mArtCard: document.getElementById('mArtCard'),
       mArt: document.getElementById('mArt'),
       mSignal: document.getElementById('mSignal'),
@@ -314,10 +420,88 @@
       mEnsemble: document.getElementById('mEnsemble'),
       mText: document.getElementById('mText'),
       mType: document.getElementById('mType'),
-      mFreq: document.getElementById('mFreq')
+      mFreq: document.getElementById('mFreq'),
+      mRtpState: document.getElementById('mRtpState'),
+      mRtpTarget: document.getElementById('mRtpTarget'),
+      mRtpVol: document.getElementById('mRtpVol'),
+      rtpStartBtn: document.getElementById('rtpStartBtn'),
+      rtpStopBtn: document.getElementById('rtpStopBtn'),
+      rtpMuteBtn: document.getElementById('rtpMuteBtn'),
+      rtpVolDownBtn: document.getElementById('rtpVolDownBtn'),
+      rtpVolUpBtn: document.getElementById('rtpVolUpBtn'),
+      mRtpPreview: document.getElementById('mRtpPreview')
     };
 
     const setHint = (msg) => { el.hint.textContent = msg; };
+
+    const preview = {
+      ctx: null,
+      gain: null,
+      osc: null,
+      running: false,
+    };
+
+    async function ensurePreviewGraph() {
+      if (preview.ctx && preview.gain && preview.osc) {
+        return;
+      }
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) {
+        throw new Error('WebAudio is not supported in this browser');
+      }
+
+      const ctx = new AudioCtx();
+      const gain = ctx.createGain();
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = 440;
+      gain.gain.value = 0;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+
+      preview.ctx = ctx;
+      preview.gain = gain;
+      preview.osc = osc;
+      preview.running = false;
+    }
+
+    async function startPreview() {
+      await ensurePreviewGraph();
+      if (preview.ctx.state === 'suspended') {
+        await preview.ctx.resume();
+      }
+      preview.running = true;
+    }
+
+    async function stopPreview() {
+      if (!preview.ctx) {
+        preview.running = false;
+        return;
+      }
+      if (preview.ctx.state !== 'closed') {
+        await preview.ctx.suspend();
+      }
+      preview.running = false;
+    }
+
+    async function syncPreviewWithRtp(rtp) {
+      const running = !!rtp.running;
+      const muted = !!rtp.muted;
+      const volume = Number.isFinite(Number(rtp.volume)) ? Number(rtp.volume) : 0;
+
+      if (running) {
+        await startPreview();
+      } else {
+        await stopPreview();
+      }
+
+      if (preview.gain) {
+        preview.gain.gain.value = (!running || muted) ? 0 : Math.max(0, Math.min(1, volume));
+      }
+
+      el.mRtpPreview.textContent = `local preview: ${preview.running ? 'playing' : 'stopped'}`;
+    }
 
     function hashString(input) {
       let hash = 0;
@@ -366,26 +550,34 @@
       const hueA = seed % 360;
       const hueB = (hueA + 55) % 360;
       const initials = stationInitials(title);
-      const safeTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const safeSubtitle = subtitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const compactTitle = title.length > 22 ? `${title.slice(0, 21)}…` : title;
+      const compactSubtitle = subtitle.length > 30 ? `${subtitle.slice(0, 29)}…` : subtitle;
+      const safeTitle = compactTitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const safeSubtitle = compactSubtitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const svg = `
-        <svg xmlns='http://www.w3.org/2000/svg' width='1280' height='720' viewBox='0 0 1280 720'>
+        <svg xmlns='http://www.w3.org/2000/svg' width='1024' height='1024' viewBox='0 0 1024 1024'>
           <defs>
             <linearGradient id='bg' x1='0' y1='0' x2='1' y2='1'>
               <stop offset='0%' stop-color='hsl(${hueA},72%,52%)'/>
               <stop offset='100%' stop-color='hsl(${hueB},72%,38%)'/>
             </linearGradient>
           </defs>
-          <rect width='1280' height='720' fill='url(#bg)'/>
-          <circle cx='1080' cy='130' r='160' fill='rgba(255,255,255,0.16)'/>
-          <circle cx='160' cy='640' r='180' fill='rgba(255,255,255,0.10)'/>
-          <rect x='80' y='80' width='180' height='180' rx='30' fill='rgba(255,255,255,0.23)'/>
-          <text x='170' y='190' text-anchor='middle' font-family='Space Grotesk, sans-serif' font-size='86' font-weight='700' fill='white'>${initials}</text>
-          <text x='80' y='480' font-family='Space Grotesk, sans-serif' font-size='76' font-weight='700' fill='white'>${safeTitle}</text>
-          <text x='80' y='548' font-family='IBM Plex Mono, monospace' font-size='34' fill='rgba(255,255,255,0.95)'>${safeSubtitle}</text>
+          <rect width='1024' height='1024' rx='56' fill='url(#bg)'/>
+          <circle cx='930' cy='150' r='170' fill='rgba(255,255,255,0.16)'/>
+          <circle cx='100' cy='900' r='180' fill='rgba(255,255,255,0.10)'/>
+          <rect x='412' y='180' width='200' height='200' rx='34' fill='rgba(255,255,255,0.23)'/>
+          <text x='512' y='305' text-anchor='middle' font-family='Space Grotesk, sans-serif' font-size='92' font-weight='700' fill='white'>${initials}</text>
+          <text x='512' y='620' text-anchor='middle' font-family='Space Grotesk, sans-serif' font-size='88' font-weight='700' fill='white'>${safeTitle}</text>
+          <text x='512' y='698' text-anchor='middle' font-family='IBM Plex Mono, monospace' font-size='34' fill='rgba(255,255,255,0.95)'>${safeSubtitle}</text>
         </svg>
       `;
       return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    }
+
+    function withRevision(url, revision) {
+      if (!url) return url;
+      const sep = url.includes('?') ? '&' : '?';
+      return `${url}${sep}v=${encodeURIComponent(String(revision || 0))}`;
     }
 
     async function api(path, options = {}) {
@@ -441,11 +633,20 @@
       state.playIndex = meta.play_index;
       state.scanning = !!meta.scanning;
       state.status = meta.play_status;
+      state.artRevision = Number(meta.art_revision || 0);
+      state.rtp = meta.rtp || null;
       const hasTunedStation = meta.play_index !== null && meta.play_index !== undefined;
+
+      const isDab = state.mode === 'DAB';
+      el.modeDabBtn.classList.toggle('active', isDab);
+      el.modeDabBtn.setAttribute('aria-selected', isDab ? 'true' : 'false');
+      el.modeFmBtn.classList.toggle('active', !isDab && state.mode === 'FM');
+      el.modeFmBtn.setAttribute('aria-selected', !isDab && state.mode === 'FM' ? 'true' : 'false');
 
       el.fmField.style.display = state.mode === 'FM' ? 'flex' : 'none';
       el.scanBtn.disabled = state.scanning;
       el.stopBtn.disabled = state.status !== 'PLAYING';
+      el.mLogoCard.style.display = hasTunedStation ? 'block' : 'none';
       el.mArtCard.style.display = hasTunedStation ? 'block' : 'none';
       el.statusDot.className = `status-dot ${state.status === 'PLAYING' ? 'playing' : ''}`;
 
@@ -453,8 +654,16 @@
       el.mStatus.textContent = meta.play_status || '-';
       el.mIndex.textContent = (meta.play_index ?? '-') + '';
       if (hasTunedStation) {
-        el.mArt.src = meta.art_url || artDataUri(meta.program_name, meta.ensemble_name);
+        const logoSrc = meta.logo_url
+          ? withRevision(meta.logo_url, state.artRevision)
+          : logoDataUri(meta.program_name);
+        const artSrc = meta.art_url
+          ? withRevision(meta.art_url, state.artRevision)
+          : artDataUri(meta.program_name, meta.ensemble_name);
+        el.mLogo.src = logoSrc;
+        el.mArt.src = artSrc;
       } else {
+        el.mLogo.removeAttribute('src');
         el.mArt.removeAttribute('src');
       }
       el.mSignal.textContent = meta.signal_quality ?? '-';
@@ -463,12 +672,48 @@
       el.mText.textContent = meta.program_text || '-';
       el.mType.textContent = meta.program_type || '-';
       el.mFreq.textContent = meta.fm_frequency_mhz || '-';
+
+      const rtp = state.rtp || {};
+      const running = !!rtp.running;
+      const muted = !!rtp.muted;
+      const volumePercent = Number.isFinite(Number(rtp.volume)) ? Math.round(Number(rtp.volume) * 100) : 0;
+      el.mRtpState.textContent = `${running ? 'running' : 'stopped'} | ${rtp.codec || 'PCMU'} pt=${rtp.payload_type ?? 0}`;
+      el.mRtpTarget.textContent = `target ${rtp.host || '-'}:${rtp.port || '-'} @ ${rtp.sample_rate || 8000}Hz`;
+      el.mRtpVol.textContent = `volume ${volumePercent}% | ${muted ? 'muted' : 'unmuted'}`;
+      el.rtpStartBtn.disabled = running;
+      el.rtpStopBtn.disabled = !running;
+      el.rtpVolDownBtn.disabled = !running;
+      el.rtpVolUpBtn.disabled = !running;
+      el.rtpMuteBtn.disabled = !running;
+      el.rtpMuteBtn.textContent = muted ? 'Unmute' : 'Mute';
+
+      syncPreviewWithRtp(rtp).catch((err) => {
+        setHint(`Local preview unavailable: ${err.message}`);
+      });
     }
+
+    el.modeDabBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/mode', { method: 'POST', body: { mode: 'DAB' } });
+        await refreshState();
+        setHint('DAB mode active');
+      } catch (err) {
+        setHint(`Mode switch failed: ${err.message}`);
+      }
+    });
+
+    el.modeFmBtn.addEventListener('click', async () => {
+      // FM mode toggle intentionally disabled for now by product decision.
+      setHint('FM mode toggle is coming soon. DAB remains active.');
+    });
 
     async function refreshStations() {
       const data = await api('/api/stations');
-      state.stations = data.stations || [];
-      renderPlaylist();
+      const nextStations = data.stations || [];
+      if (JSON.stringify(nextStations) !== JSON.stringify(state.stations)) {
+        state.stations = nextStations;
+        renderPlaylist();
+      }
     }
 
     async function refreshState() {
@@ -478,7 +723,7 @@
 
     async function refreshAll() {
       await Promise.all([refreshState(), refreshStations()]);
-      setHint(state.scanning ? 'Scanning in progress...' : `Mode ${state.mode}, status ${state.status}`);
+      setHint(state.scanning ? 'Scanning in progress...' : '');
     }
 
     el.scanBtn.addEventListener('click', async () => {
@@ -520,10 +765,61 @@
       }
     });
 
+    el.rtpStartBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/rtp/start', { method: 'POST' });
+        await refreshState();
+        setHint('RTP sine stream started');
+      } catch (err) {
+        setHint(`RTP start failed: ${err.message}`);
+      }
+    });
+
+    el.rtpStopBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/rtp/stop', { method: 'POST' });
+        await refreshState();
+        setHint('RTP stream stopped');
+      } catch (err) {
+        setHint(`RTP stop failed: ${err.message}`);
+      }
+    });
+
+    el.rtpMuteBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/rtp/mute-toggle', { method: 'POST' });
+        await refreshState();
+      } catch (err) {
+        setHint(`RTP mute failed: ${err.message}`);
+      }
+    });
+
+    el.rtpVolUpBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/rtp/volume-up', { method: 'POST' });
+        await refreshState();
+      } catch (err) {
+        setHint(`RTP volume up failed: ${err.message}`);
+      }
+    });
+
+    el.rtpVolDownBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/rtp/volume-down', { method: 'POST' });
+        await refreshState();
+      } catch (err) {
+        setHint(`RTP volume down failed: ${err.message}`);
+      }
+    });
+
     refreshAll().catch((err) => setHint(`Startup error: ${err.message}`));
+    let stationRefreshTick = 0;
     setInterval(() => {
       refreshState().catch(() => {});
-      refreshStations().catch(() => {});
+      stationRefreshTick += 1;
+      if (state.scanning || stationRefreshTick % 8 === 0) {
+        refreshStations().catch(() => {});
+      }
     }, 1400);
   </script>
 </body>
