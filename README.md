@@ -8,10 +8,11 @@ The UI template is stored in `templates/index.html`.
 ### Run
 
 ```bash
-python webui.py --serial-port COM5 --baudrate 115200 --host 127.0.0.1 --web-port 8765
+python webui.py --serial-port COM5 --baudrate 115200 --web-port 8765
 ```
 
-Open `http://127.0.0.1:8765` in your browser.
+The server binds to `0.0.0.0` by default, making it accessible from any machine on the network.
+Access it via `http://<remote-ip>:8765` or use `--host 127.0.0.1` to restrict to localhost.
 
 ### Features
 
@@ -27,3 +28,7 @@ Open `http://127.0.0.1:8765` in your browser.
 - If your module firmware expects a different FM frequency unit, update `tune_fm_frequency` in `webui.py`.
 - Backend logo/art support is available via `assets/stations.json` and files under `assets/logos` and `assets/art`.
 - The web UI serves these files through `/assets/...` and includes `logo_url` / `art_url` in API responses when available.
+
+## CLI
+
+A command-line interface is available in `cli.py`.
