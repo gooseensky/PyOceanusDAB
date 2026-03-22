@@ -28,7 +28,7 @@ from oceanus import (
 from oceanus.transport import OceanusTransport, SerialSettings
 
 DEFAULT_SERIAL_PORT = "COM5"
-DEFAULT_HOST = "127.0.0.1"
+DEFAULT_HOST = "0.0.0.0"
 DEFAULT_WEB_PORT = 8765
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
@@ -39,7 +39,7 @@ STATION_ASSETS_MAP_PATH = ASSETS_DIR / "stations.json"
 _IMAGE_EXTENSIONS = ("jpg", "jpeg", "png", "webp", "gif", "bmp")
 _SUPPORTED_MOT_APP_TYPES = {0x002, 0x004, 0x00D, 0x44A}
 _MOT_SLIDESHOW_APP_TYPE = 0x002
-DEFAULT_RTP_HOST = "127.0.0.1"
+DEFAULT_RTP_HOST = "0.0.0.0"
 DEFAULT_RTP_PORT = 5004
 
 
