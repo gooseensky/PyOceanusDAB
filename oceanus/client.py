@@ -44,6 +44,7 @@ from oceanus.protocol import (
     ProtocolMessage,
     ProgramNameVariant,
     ProgramType,
+    SearchDirection,
     StreamCommand,
     SystemCommand,
 )
@@ -52,6 +53,7 @@ from oceanus.transport import OceanusTransport, SerialSettings
 logger = logging.getLogger(__name__)
 
 ExchangeFn: TypeAlias = Callable[..., ProtocolMessage]
+FM_METADATA_INDEX = -1
 
 # Maps ChangeEventFlag bits → OceanusEvent.
 _FLAG_EVENTS: dict[ChangeEventFlag, OceanusEvent] = {
@@ -119,6 +121,10 @@ def _decode_utf16be(payload: bytes) -> str:
 def _is_no_support_fw_error(exc: Exception) -> bool:
     text = str(exc)
     return "NO_SUPPORT_FW" in text or "0xfb" in text.lower()
+
+
+def _is_fm_play_index(play_index: int) -> bool:
+    return 64000 <= play_index <= 108000
 
 
 def _parse_mot_chunk(payload: bytes) -> MotDataGroupChunk | None:
@@ -269,6 +275,11 @@ class SystemAPI:
         reply = self._exchange(CommandType.SYSTEM, SystemCommand.GET_SYS_READY)
         return reply.command_type == AckType.ACK and reply.command_id == AckCommand.ACK
 
+    def reset(self, mode: int = 0) -> None:
+        if mode not in (0, 1, 2):
+            raise ValueError("reset mode must be 0 (reboot), 1 (clear database + reboot), or 2 (clear database)")
+        _ensure_ack(self._exchange(CommandType.SYSTEM, SystemCommand.RESET, bytes([mode])))
+
     def module_version(self) -> ModuleVersion:
         payload = _expect_reply(
             self._exchange(CommandType.SYSTEM, SystemCommand.GET_MODULE_VERSION),
@@ -289,6 +300,19 @@ class StreamAPI:
 
     def stop(self) -> None:
         _ensure_ack(self._exchange(CommandType.STREAM, StreamCommand.STOP))
+
+    def search(self, direction: SearchDirection | int = SearchDirection.FORWARD) -> None:
+        try:
+            search_direction = SearchDirection(direction)
+        except ValueError as exc:
+            raise ValueError("direction must be SearchDirection.BACKWARD or SearchDirection.FORWARD") from exc
+        _ensure_ack(
+            self._exchange(
+                CommandType.STREAM,
+                StreamCommand.SEARCH,
+                bytes([search_direction]),
+            )
+        )
 
     def auto_search(self, start_index: int = 0, end_index: int = 40) -> None:
         if not (0 <= start_index <= 255 and 0 <= end_index <= 255):
@@ -331,9 +355,18 @@ class StreamAPI:
         )
         return int.from_bytes(payload, "big", signed=False)
 
+    def sampling_rate(self) -> int:
+        payload = _expect_reply(
+            self._exchange(CommandType.STREAM, StreamCommand.GET_SAMPLING_RATE),
+            command_type=CommandType.STREAM,
+            command_id=StreamCommand.GET_SAMPLING_RATE,
+            payload_size=1,
+        )
+        return StreamSamplingRate(payload[0]).hz
+
     def set_volume(self, volume: int) -> None:
-        if not 0 <= volume <= 255:
-            raise ValueError("volume must be in range 0..255")
+        if not 0 <= volume <= 16:
+            raise ValueError("volume must be in range 0..16")
         _ensure_ack(
             self._exchange(CommandType.STREAM, StreamCommand.SET_VOLUME, bytes([volume]))
         )
@@ -472,12 +505,19 @@ class GpioAPI:
     def __init__(self, exchange: ExchangeFn) -> None:
         self._exchange = exchange
 
+    @staticmethod
+    def _validate_pin(pin: int) -> int:
+        if not (0 <= pin <= 0xFF):
+            raise ValueError("GPIO pin index must be in range 0..255")
+        return pin
+
     def set_function(
         self,
         pin: int,
         function: GpioPinFunction,
         drive_strength: GpioDriveStrength,
     ) -> None:
+        self._validate_pin(pin)
         _ensure_ack(
             self._exchange(
                 CommandType.GPIO,
@@ -487,6 +527,7 @@ class GpioAPI:
         )
 
     def set_level(self, pin: int, level: int | GpioLevel) -> None:
+        self._validate_pin(pin)
         _ensure_ack(
             self._exchange(
                 CommandType.GPIO,
@@ -496,6 +537,7 @@ class GpioAPI:
         )
 
     def get_level(self, pin: int) -> int:
+        self._validate_pin(pin)
         payload = _expect_reply(
             self._exchange(CommandType.GPIO, GpioCommand.GET_LEVEL, bytes([pin & 0xFF])),
             command_type=CommandType.GPIO,
@@ -503,6 +545,33 @@ class GpioAPI:
             payload_size=1,
         )
         return payload[0]
+
+    def configure_i2s_master(
+        self,
+        *,
+        data_pin: int,
+        lrclk_pin: int,
+        bclk_pin: int,
+        sclk_pin: int | None = None,
+        drive_strength: GpioDriveStrength = GpioDriveStrength.MA_4,
+    ) -> None:
+        """Configure GPIO mux for the board's I2S output path.
+
+        The DAB board outputs audio data and all clocks (BCLK, LRCLK, optionally
+        SCLK). Use this when the receiving device (for example Raspberry Pi with
+        ``dtoverlay=i2s-slave``) acts as the I2S slave.
+        """
+        pins = [data_pin, lrclk_pin, bclk_pin]
+        if sclk_pin is not None:
+            pins.append(sclk_pin)
+        if len(set(pins)) != len(pins):
+            raise ValueError("I2S GPIO pin indexes must be unique")
+
+        self.set_function(data_pin, GpioPinFunction.I2S_DATA_OUT, drive_strength)
+        self.set_function(lrclk_pin, GpioPinFunction.I2S_LRCLK_OUT, drive_strength)
+        self.set_function(bclk_pin, GpioPinFunction.I2S_BCLK_OUT, drive_strength)
+        if sclk_pin is not None:
+            self.set_function(sclk_pin, GpioPinFunction.I2S_SSCLK_OUT, drive_strength)
 
 
 class AntennaAPI:
@@ -1019,6 +1088,18 @@ class _EventPoller:
             self._thread.join(timeout=timeout)
             self._thread = None
 
+    def reset_state(self) -> None:
+        self._prev_status = None
+        self._last_event_payload.clear()
+        self._last_service_metadata.clear()
+        self._mot_assembler = _MotAssembler()
+        with self._probe_lock:
+            self._pending_mot_probe_reads = 0
+        self._mot_probe_until = 0.0
+        self._next_continuous_mot_poll_at = 0.0
+        self._last_mot_raw = None
+        self._mot_repeat_count = 0
+
     def request_mot_probe(self, reads: int = 20, window_seconds: float = 25.0) -> None:
         """Request proactive DLS/MOT reads on upcoming poll cycles.
 
@@ -1217,8 +1298,9 @@ class _EventPoller:
         try:
             if flag == ChangeEventFlag.PROGRAM_NAME_CHANGE:
                 play_index = self._stream.play_index()
+                program_name_index = FM_METADATA_INDEX if _is_fm_play_index(play_index) else play_index
                 program_name = self._stream.program_name(
-                    play_index,
+                    program_name_index,
                     variant=ProgramNameVariant.LONG,
                 )
                 resolved_metadata["play_index"] = play_index
@@ -1248,8 +1330,9 @@ class _EventPoller:
                 program_name = resolved_metadata.get("program_name")
                 if not isinstance(program_name, str):
                     try:
+                        program_name_index = FM_METADATA_INDEX if _is_fm_play_index(play_index) else play_index
                         program_name = self._stream.program_name(
-                            play_index,
+                            program_name_index,
                             variant=ProgramNameVariant.LONG,
                         )
                         resolved_metadata["program_name"] = program_name
@@ -1284,35 +1367,37 @@ class _EventPoller:
 
                 if "program_name" not in metadata:
                     try:
+                        program_name_index = FM_METADATA_INDEX if _is_fm_play_index(play_index) else play_index
                         metadata["program_name"] = self._stream.program_name(
+                            program_name_index,
+                            variant=ProgramNameVariant.LONG,
+                        )
+                    except OceanusError:
+                        pass
+
+                if not _is_fm_play_index(play_index):
+                    try:
+                        metadata["ensemble_name"] = self._stream.ensemble_name(
                             play_index,
                             variant=ProgramNameVariant.LONG,
                         )
                     except OceanusError:
                         pass
 
-                try:
-                    metadata["ensemble_name"] = self._stream.ensemble_name(
-                        play_index,
-                        variant=ProgramNameVariant.LONG,
-                    )
-                except OceanusError:
-                    pass
+                    try:
+                        metadata["program_type"] = self._stream.program_type(play_index)
+                    except OceanusError:
+                        pass
 
-                try:
-                    metadata["program_type"] = self._stream.program_type(play_index)
-                except OceanusError:
-                    pass
+                    try:
+                        metadata["program_info"] = self._stream.program_info(play_index)
+                    except OceanusError:
+                        pass
 
-                try:
-                    metadata["program_info"] = self._stream.program_info(play_index)
-                except OceanusError:
-                    pass
-
-                try:
-                    metadata["service_application_types"] = self._mot.service_application_types()
-                except OceanusError:
-                    pass
+                    try:
+                        metadata["service_application_types"] = self._mot.service_application_types()
+                    except OceanusError:
+                        pass
 
                 changed_fields = self._compute_changed_service_fields(metadata)
                 if not changed_fields:
@@ -1468,14 +1553,24 @@ class OceanusClient:
     def initialize(self) -> None:
         """Perform device startup sequence then start the event-polling loop."""
         self._transport.reset_buffers()
+        self._poller.reset_state()
         self._transport.apply_startup_line_sequence()
         time.sleep(0.8)
 
         if self.system.is_ready():
+            self.stream.set_stereo_mode(True)
             self._poller.start()
             return
 
         raise InitializationError("Failed to get system ready")
+
+    def reset_system(self, mode: int = 0, wait_seconds: float = 1.5) -> None:
+        """Issue SYSTEM_Reset, wait for the module to reboot, then reinitialize."""
+        self._poller.stop()
+        self._transport.reset_buffers()
+        self.system.reset(mode)
+        time.sleep(wait_seconds)
+        self.initialize()
 
     def request_mot_probe(self, reads: int = 20, window_seconds: float = 25.0) -> None:
         """Ask the background poller to proactively fetch MOT data.

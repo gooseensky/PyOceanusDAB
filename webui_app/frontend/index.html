@@ -4,317 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Oceanus Web UI</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap');
-
-    :root {
-      --bg0: #f4f2e9;
-      --bg1: #e7dfcf;
-      --ink: #1d2a2a;
-      --muted: #5d6a68;
-      --panel: rgba(255, 255, 255, 0.68);
-      --line: rgba(21, 43, 44, 0.16);
-      --accent: #006d77;
-      --accent2: #f4a261;
-      --danger: #bc4749;
-      --ok: #2a9d8f;
-      --shadow: 0 12px 32px rgba(0, 0, 0, 0.10);
-    }
-
-    * { box-sizing: border-box; }
-
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: 'Space Grotesk', sans-serif;
-      color: var(--ink);
-      background:
-        radial-gradient(circle at 10% 0%, rgba(244, 162, 97, 0.23), transparent 36%),
-        radial-gradient(circle at 90% 100%, rgba(0, 109, 119, 0.20), transparent 36%),
-        linear-gradient(135deg, var(--bg0), var(--bg1));
-      padding: 18px;
-    }
-
-    .layout {
-      max-width: 1120px;
-      margin: 0 auto;
-      display: grid;
-      grid-template-columns: 1.2fr 0.9fr;
-      gap: 16px;
-    }
-
-    .mode-topbar {
-      max-width: 1120px;
-      margin: 0 auto 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      border: 1px solid var(--line);
-      background: var(--panel);
-      backdrop-filter: blur(8px);
-      border-radius: 14px;
-      box-shadow: var(--shadow);
-      padding: 10px 12px;
-    }
-
-    .mode-topbar-title {
-      color: var(--ink);
-      font-family: 'Space Grotesk', sans-serif;
-      font-size: 20px;
-      font-weight: 700;
-      text-transform: none;
-      letter-spacing: 0.03em;
-    }
-
-    .mode-toggle {
-      display: inline-flex;
-      gap: 6px;
-      background: rgba(255, 255, 255, 0.62);
-      padding: 4px;
-      border-radius: 12px;
-      border: 1px solid var(--line);
-    }
-
-    .mode-btn {
-      min-width: 72px;
-      text-align: center;
-      padding: 8px 12px;
-      border-radius: 9px;
-      border: 1px solid transparent;
-      background: transparent;
-      font-weight: 500;
-      letter-spacing: 0.02em;
-    }
-
-    .mode-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-
-    .panel {
-      border: 1px solid var(--line);
-      background: var(--panel);
-      backdrop-filter: blur(8px);
-      border-radius: 16px;
-      box-shadow: var(--shadow);
-      overflow: hidden;
-    }
-
-    .panel-head {
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--line);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .title {
-      margin: 0;
-      font-size: 20px;
-      letter-spacing: 0.03em;
-    }
-
-    .status-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      background: var(--muted);
-      box-shadow: 0 0 0 0 rgba(42, 157, 143, 0.5);
-    }
-
-    .status-dot.playing {
-      background: var(--ok);
-      animation: pulse 1.8s infinite;
-    }
-
-    @keyframes pulse {
-      0% { box-shadow: 0 0 0 0 rgba(42, 157, 143, 0.45); }
-      70% { box-shadow: 0 0 0 10px rgba(42, 157, 143, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(42, 157, 143, 0); }
-    }
-
-    .controls {
-      padding: 14px 16px;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      border-bottom: 1px solid var(--line);
-    }
-
-    button, input {
-      font: inherit;
-      border: 1px solid var(--line);
-      border-radius: 10px;
-    }
-
-    button {
-      padding: 10px 14px;
-      background: white;
-      color: var(--ink);
-      cursor: pointer;
-      transition: transform .12s ease, border-color .12s ease, background .12s ease;
-    }
-
-    button:hover { transform: translateY(-1px); border-color: var(--accent); }
-    button:active { transform: translateY(0); }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    button.warn { background: var(--danger); color: #fff; border-color: var(--danger); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
-    button:disabled:hover { border-color: var(--line); }
-
-    .field {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: auto;
-    }
-
-    .field input {
-      width: 110px;
-      padding: 10px;
-      background: #fff;
-    }
-
-    .playlist {
-      max-height: 520px;
-      overflow: auto;
-      padding: 8px;
-    }
-
-    .station {
-      width: 100%;
-      text-align: left;
-      border: 0;
-      border-radius: 10px;
-      padding: 11px 12px;
-      margin-bottom: 6px;
-      display: grid;
-      grid-template-columns: 46px 42px 1fr;
-      gap: 8px;
-      background: rgba(255, 255, 255, 0.72);
-      color: var(--ink);
-    }
-
-    .station:hover { background: rgba(255, 255, 255, 0.96); }
-    .station.active { background: rgba(0, 109, 119, 0.14); border: 1px solid rgba(0, 109, 119, 0.4); }
-
-    .idx {
-      font-family: 'IBM Plex Mono', monospace;
-      color: var(--muted);
-      font-size: 12px;
-      align-self: center;
-    }
-
-    .station-logo {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      object-fit: cover;
-      align-self: center;
-      border: 1px solid rgba(21, 43, 44, 0.16);
-      background: #f0ece1;
-    }
-
-    .station-main {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .station-ensemble {
-      color: var(--muted);
-      font-size: 12px;
-      font-family: 'IBM Plex Mono', monospace;
-    }
-
-    .meta-head-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .now-art {
-      width: min(100%, 420px);
-      aspect-ratio: 1 / 1;
-      object-fit: cover;
-      border-radius: 10px;
-      border: 1px solid rgba(21, 43, 44, 0.16);
-      background: #f0ece1;
-      display: block;
-      margin: 0 auto;
-    }
-
-    .now-logo {
-      width: min(100%, 240px);
-      aspect-ratio: 1 / 1;
-      object-fit: cover;
-      border-radius: 10px;
-      border: 1px solid rgba(21, 43, 44, 0.16);
-      background: #f0ece1;
-      display: block;
-      margin: 0 auto;
-    }
-
-    .meta {
-      padding: 14px 16px;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-
-    .kv {
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.72);
-      padding: 9px 10px;
-    }
-
-    .k {
-      color: var(--muted);
-      font-family: 'IBM Plex Mono', monospace;
-      font-size: 12px;
-      margin-bottom: 4px;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    .v {
-      font-size: 14px;
-      min-height: 19px;
-      word-break: break-word;
-    }
-
-    .rtp-controls {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 10px;
-    }
-
-    .rtp-controls button {
-      padding: 8px 11px;
-      font-size: 13px;
-    }
-
-    .full { grid-column: 1 / -1; }
-
-    .footer {
-      padding: 10px 16px 14px;
-      color: var(--muted);
-      font-size: 12px;
-      font-family: 'IBM Plex Mono', monospace;
-    }
-
-    @media (max-width: 920px) {
-      .layout { grid-template-columns: 1fr; }
-      .field { margin-left: 0; width: 100%; justify-content: flex-start; }
-      .playlist { max-height: 340px; }
-      .meta { grid-template-columns: 1fr; }
-    }
-  </style>
+  <link rel="stylesheet" href="/frontend/webui.css" />
 </head>
 <body>
   <div class="mode-topbar">
@@ -353,12 +43,12 @@
       <div class="meta">
         <div class="kv"><div class="k">Mode</div><div id="mMode" class="v">-</div></div>
         <div class="kv"><div class="k">Status</div><div id="mStatus" class="v">-</div></div>
-        <div class="kv"><div class="k">Index</div><div id="mIndex" class="v">-</div></div>
+        <div class="kv" id="mIndexRow"><div class="k">Index</div><div id="mIndex" class="v">-</div></div>
         <div class="kv"><div class="k">Signal</div><div id="mSignal" class="v">-</div></div>
         <div class="kv full"><div class="k">Station</div><div id="mName" class="v">-</div></div>
-        <div class="kv full"><div class="k">Ensemble</div><div id="mEnsemble" class="v">-</div></div>
-        <div class="kv full"><div class="k">Program Text</div><div id="mText" class="v">-</div></div>
-        <div class="kv"><div class="k">Program Type</div><div id="mType" class="v">-</div></div>
+        <div class="kv full" id="mEnsembleRow"><div class="k">Ensemble</div><div id="mEnsemble" class="v">-</div></div>
+        <div class="kv full" id="mTextRow"><div class="k">Program Text</div><div id="mText" class="v">-</div></div>
+        <div class="kv" id="mTypeRow"><div class="k">Program Type</div><div id="mType" class="v">-</div></div>
         <div class="kv"><div class="k">FM Frequency</div><div id="mFreq" class="v">-</div></div>
         <div id="mLogoCard" class="kv">
           <div class="k">Station Logo</div>
@@ -369,22 +59,16 @@
           <img id="mArt" class="now-art" alt="Now playing cover art" />
         </div>
         <div class="kv full">
-          <div class="k">RTP Test Stream</div>
-          <div id="mRtpState" class="v">stopped</div>
-          <div id="mRtpTarget" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">-</div>
-          <div id="mRtpVol" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">-</div>
-          <div id="mRtpPreview" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">local preview: stopped</div>
-          <div class="rtp-controls">
-            <button id="rtpStartBtn" class="primary">RTP Start</button>
-            <button id="rtpStopBtn">RTP Stop</button>
-            <button id="rtpMuteBtn">Mute</button>
-            <button id="rtpVolDownBtn">Vol -</button>
-            <button id="rtpVolUpBtn">Vol +</button>
-          </div>
+          <div class="k">Browser Audio</div>
+          <div id="mBrowserFormat" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">format -</div>
+          <div id="mBrowserSource" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">source -</div>
+          <div id="mBrowserHint" class="v" style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:#5d6a68;">listeners -</div>
         </div>
       </div>
     </section>
   </div>
+
+  <audio id="browserAudio" autoplay preload="none" style="display:none;" aria-hidden="true"></audio>
 
   <script>
     const state = {
@@ -394,7 +78,7 @@
       scanning: false,
       status: 'STOP',
       artRevision: 0,
-      rtp: null,
+      browserAudio: null,
     };
 
     const el = {
@@ -411,96 +95,149 @@
       mMode: document.getElementById('mMode'),
       mStatus: document.getElementById('mStatus'),
       mIndex: document.getElementById('mIndex'),
+      mIndexRow: document.getElementById('mIndexRow'),
       mLogoCard: document.getElementById('mLogoCard'),
       mLogo: document.getElementById('mLogo'),
       mArtCard: document.getElementById('mArtCard'),
       mArt: document.getElementById('mArt'),
       mSignal: document.getElementById('mSignal'),
       mName: document.getElementById('mName'),
+      mEnsembleRow: document.getElementById('mEnsembleRow'),
       mEnsemble: document.getElementById('mEnsemble'),
+      mTextRow: document.getElementById('mTextRow'),
       mText: document.getElementById('mText'),
+      mTypeRow: document.getElementById('mTypeRow'),
       mType: document.getElementById('mType'),
       mFreq: document.getElementById('mFreq'),
-      mRtpState: document.getElementById('mRtpState'),
-      mRtpTarget: document.getElementById('mRtpTarget'),
-      mRtpVol: document.getElementById('mRtpVol'),
-      rtpStartBtn: document.getElementById('rtpStartBtn'),
-      rtpStopBtn: document.getElementById('rtpStopBtn'),
-      rtpMuteBtn: document.getElementById('rtpMuteBtn'),
-      rtpVolDownBtn: document.getElementById('rtpVolDownBtn'),
-      rtpVolUpBtn: document.getElementById('rtpVolUpBtn'),
-      mRtpPreview: document.getElementById('mRtpPreview')
+      mBrowserFormat: document.getElementById('mBrowserFormat'),
+      mBrowserSource: document.getElementById('mBrowserSource'),
+      mBrowserHint: document.getElementById('mBrowserHint'),
+      browserAudio: document.getElementById('browserAudio'),
     };
 
     const setHint = (msg) => { el.hint.textContent = msg; };
 
-    const preview = {
-      ctx: null,
-      gain: null,
-      osc: null,
-      running: false,
-    };
+    let browserAudioPc = null;
+    let browserAudioPlayPromise = null;
+    let browserAudioConnectPromise = null;
 
-    async function ensurePreviewGraph() {
-      if (preview.ctx && preview.gain && preview.osc) {
+    async function waitForIceGatheringComplete(pc) {
+      if (pc.iceGatheringState === 'complete') {
         return;
       }
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) {
-        throw new Error('WebAudio is not supported in this browser');
-      }
-
-      const ctx = new AudioCtx();
-      const gain = ctx.createGain();
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = 440;
-      gain.gain.value = 0;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-
-      preview.ctx = ctx;
-      preview.gain = gain;
-      preview.osc = osc;
-      preview.running = false;
+      await new Promise((resolve) => {
+        const onStateChange = () => {
+          if (pc.iceGatheringState === 'complete') {
+            pc.removeEventListener('icegatheringstatechange', onStateChange);
+            resolve();
+          }
+        };
+        pc.addEventListener('icegatheringstatechange', onStateChange);
+      });
     }
 
-    async function startPreview() {
-      await ensurePreviewGraph();
-      if (preview.ctx.state === 'suspended') {
-        await preview.ctx.resume();
+    async function closeBrowserAudioConnection() {
+      const player = el.browserAudio;
+      const pc = browserAudioPc;
+      browserAudioPc = null;
+      browserAudioConnectPromise = null;
+      browserAudioPlayPromise = null;
+
+      if (pc) {
+        pc.ontrack = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
       }
-      preview.running = true;
+
+      if (!player.paused) {
+        player.pause();
+      }
+      if (player.srcObject) {
+        player.srcObject = null;
+      }
+      if (player.getAttribute('src')) {
+        player.removeAttribute('src');
+        player.load();
+      }
     }
 
-    async function stopPreview() {
-      if (!preview.ctx) {
-        preview.running = false;
+    async function syncBrowserAudio(stream) {
+      const running = !!stream.running;
+      const player = el.browserAudio;
+
+      if (!running) {
+        await closeBrowserAudioConnection();
+        el.mBrowserHint.textContent = 'Audio will start when playback is active.';
         return;
       }
-      if (preview.ctx.state !== 'closed') {
-        await preview.ctx.suspend();
-      }
-      preview.running = false;
-    }
 
-    async function syncPreviewWithRtp(rtp) {
-      const running = !!rtp.running;
-      const muted = !!rtp.muted;
-      const volume = Number.isFinite(Number(rtp.volume)) ? Number(rtp.volume) : 0;
-
-      if (running) {
-        await startPreview();
-      } else {
-        await stopPreview();
+      if (browserAudioPc && ['new', 'connecting', 'connected'].includes(browserAudioPc.connectionState)) {
+        if (!player.paused && player.srcObject) {
+          el.mBrowserHint.textContent = 'Live WebRTC audio connected.';
+        }
+        return;
       }
 
-      if (preview.gain) {
-        preview.gain.gain.value = (!running || muted) ? 0 : Math.max(0, Math.min(1, volume));
+      if (browserAudioConnectPromise) {
+        await browserAudioConnectPromise;
+        return;
       }
 
-      el.mRtpPreview.textContent = `local preview: ${preview.running ? 'playing' : 'stopped'}`;
+      browserAudioConnectPromise = (async () => {
+        const pc = new RTCPeerConnection();
+        const remoteStream = new MediaStream();
+
+        pc.ontrack = (event) => {
+          const [streamObj] = event.streams;
+          if (streamObj) {
+            player.srcObject = streamObj;
+            return;
+          }
+          remoteStream.addTrack(event.track);
+          player.srcObject = remoteStream;
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+            if (browserAudioPc === pc) {
+              browserAudioPc = null;
+            }
+          }
+        };
+
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitForIceGatheringComplete(pc);
+
+        const answer = await api('/api/webrtc/offer', {
+          method: 'POST',
+          body: {
+            sdp: pc.localDescription.sdp,
+            type: pc.localDescription.type
+          }
+        });
+
+        await pc.setRemoteDescription(answer);
+        browserAudioPc = pc;
+
+        if (!browserAudioPlayPromise) {
+          browserAudioPlayPromise = player.play();
+        }
+        await browserAudioPlayPromise;
+        el.mBrowserHint.textContent = 'Live WebRTC audio connected.';
+      })();
+
+      try {
+        await browserAudioConnectPromise;
+      } catch (err) {
+        await closeBrowserAudioConnection();
+        el.mBrowserHint.textContent = `Autoplay blocked or WebRTC failed (${err.message}).`;
+      } finally {
+        browserAudioConnectPromise = null;
+        browserAudioPlayPromise = null;
+      }
     }
 
     function hashString(input) {
@@ -595,9 +332,13 @@
 
     function renderPlaylist() {
       if (!state.stations.length) {
-        const msg = state.scanning
-          ? 'Scanning in progress... playlist will refresh when complete.'
-          : 'No stations loaded. Try Scan.';
+        const msg = state.mode === 'FM'
+          ? (state.scanning
+            ? 'Scanning FM band... station list will refresh when complete.'
+            : 'No FM stations loaded. Try Scan or tune a frequency directly.')
+          : (state.scanning
+            ? 'Scanning in progress... playlist will refresh when complete.'
+            : 'No stations loaded. Try Scan.');
         el.playlist.innerHTML = `<div style="padding:10px;color:#5d6a68;">${msg}</div>`;
         return;
       }
@@ -634,7 +375,7 @@
       state.scanning = !!meta.scanning;
       state.status = meta.play_status;
       state.artRevision = Number(meta.art_revision || 0);
-      state.rtp = meta.rtp || null;
+      state.browserAudio = meta.browser_audio || null;
       const hasTunedStation = meta.play_index !== null && meta.play_index !== undefined;
 
       const isDab = state.mode === 'DAB';
@@ -645,15 +386,20 @@
 
       el.fmField.style.display = state.mode === 'FM' ? 'flex' : 'none';
       el.scanBtn.disabled = state.scanning;
+      el.scanBtn.textContent = 'Scan';
       el.stopBtn.disabled = state.status !== 'PLAYING';
-      el.mLogoCard.style.display = hasTunedStation ? 'block' : 'none';
-      el.mArtCard.style.display = hasTunedStation ? 'block' : 'none';
+      el.mIndexRow.style.display = isDab ? 'block' : 'none';
+      el.mEnsembleRow.style.display = isDab ? 'block' : 'none';
+      el.mTextRow.style.display = isDab ? 'block' : 'none';
+      el.mTypeRow.style.display = isDab ? 'block' : 'none';
+      el.mLogoCard.style.display = isDab && hasTunedStation ? 'block' : 'none';
+      el.mArtCard.style.display = isDab && hasTunedStation ? 'block' : 'none';
       el.statusDot.className = `status-dot ${state.status === 'PLAYING' ? 'playing' : ''}`;
 
       el.mMode.textContent = meta.mode || '-';
       el.mStatus.textContent = meta.play_status || '-';
-      el.mIndex.textContent = (meta.play_index ?? '-') + '';
-      if (hasTunedStation) {
+      el.mIndex.textContent = isDab ? ((meta.play_index ?? '-') + '') : '-';
+      if (isDab && hasTunedStation) {
         const logoSrc = meta.logo_url
           ? withRevision(meta.logo_url, state.artRevision)
           : logoDataUri(meta.program_name);
@@ -673,22 +419,13 @@
       el.mType.textContent = meta.program_type || '-';
       el.mFreq.textContent = meta.fm_frequency_mhz || '-';
 
-      const rtp = state.rtp || {};
-      const running = !!rtp.running;
-      const muted = !!rtp.muted;
-      const volumePercent = Number.isFinite(Number(rtp.volume)) ? Math.round(Number(rtp.volume) * 100) : 0;
-      el.mRtpState.textContent = `${running ? 'running' : 'stopped'} | ${rtp.codec || 'PCMU'} pt=${rtp.payload_type ?? 0}`;
-      el.mRtpTarget.textContent = `target ${rtp.host || '-'}:${rtp.port || '-'} @ ${rtp.sample_rate || 8000}Hz`;
-      el.mRtpVol.textContent = `volume ${volumePercent}% | ${muted ? 'muted' : 'unmuted'}`;
-      el.rtpStartBtn.disabled = running;
-      el.rtpStopBtn.disabled = !running;
-      el.rtpVolDownBtn.disabled = !running;
-      el.rtpVolUpBtn.disabled = !running;
-      el.rtpMuteBtn.disabled = !running;
-      el.rtpMuteBtn.textContent = muted ? 'Unmute' : 'Mute';
-
-      syncPreviewWithRtp(rtp).catch((err) => {
-        setHint(`Local preview unavailable: ${err.message}`);
+      const browserStream = state.browserAudio || {};
+      const connected = !!browserStream.connected;
+      el.mBrowserFormat.textContent = `stream ${(browserStream.channels || 2)}ch | ${browserStream.sample_format || '-'} | ${browserStream.sample_rate || 48000}Hz`;
+      el.mBrowserSource.textContent = `source ${browserStream.source || '-'} | transport ${browserStream.transport || 'webrtc'}`;
+      el.mBrowserHint.textContent = `listeners ${browserStream.subscribers ?? 0} | connection ${connected ? 'active' : 'idle'}`;
+      syncBrowserAudio(browserStream).catch((err) => {
+        setHint(`Browser audio unavailable: ${err.message}`);
       });
     }
 
@@ -703,8 +440,16 @@
     });
 
     el.modeFmBtn.addEventListener('click', async () => {
-      // FM mode toggle intentionally disabled for now by product decision.
-      setHint('FM mode toggle is coming soon. DAB remains active.');
+      try {
+        state.stations = [];
+        state.playIndex = null;
+        renderPlaylist();
+        await api('/api/mode', { method: 'POST', body: { mode: 'FM' } });
+        await refreshState();
+        setHint('FM mode active');
+      } catch (err) {
+        setHint(`Mode switch failed: ${err.message}`);
+      }
     });
 
     async function refreshStations() {
@@ -762,53 +507,6 @@
         await refreshState();
       } catch (err) {
         setHint(`FM tune failed: ${err.message}`);
-      }
-    });
-
-    el.rtpStartBtn.addEventListener('click', async () => {
-      try {
-        await api('/api/rtp/start', { method: 'POST' });
-        await refreshState();
-        setHint('RTP sine stream started');
-      } catch (err) {
-        setHint(`RTP start failed: ${err.message}`);
-      }
-    });
-
-    el.rtpStopBtn.addEventListener('click', async () => {
-      try {
-        await api('/api/rtp/stop', { method: 'POST' });
-        await refreshState();
-        setHint('RTP stream stopped');
-      } catch (err) {
-        setHint(`RTP stop failed: ${err.message}`);
-      }
-    });
-
-    el.rtpMuteBtn.addEventListener('click', async () => {
-      try {
-        await api('/api/rtp/mute-toggle', { method: 'POST' });
-        await refreshState();
-      } catch (err) {
-        setHint(`RTP mute failed: ${err.message}`);
-      }
-    });
-
-    el.rtpVolUpBtn.addEventListener('click', async () => {
-      try {
-        await api('/api/rtp/volume-up', { method: 'POST' });
-        await refreshState();
-      } catch (err) {
-        setHint(`RTP volume up failed: ${err.message}`);
-      }
-    });
-
-    el.rtpVolDownBtn.addEventListener('click', async () => {
-      try {
-        await api('/api/rtp/volume-down', { method: 'POST' });
-        await refreshState();
-      } catch (err) {
-        setHint(`RTP volume down failed: ${err.message}`);
       }
     });
 

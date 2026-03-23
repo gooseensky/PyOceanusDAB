@@ -38,6 +38,7 @@ class NakError(IntEnum):
 
 class SystemCommand(IntEnum):
     GET_SYS_READY = 0x00
+    RESET = 0x01
     GET_MODULE_VERSION = 0x06
 
 
@@ -51,10 +52,12 @@ class ModuleVersion(IntEnum):
 class StreamCommand(IntEnum):
     PLAY = 0x00
     STOP = 0x02
+    SEARCH = 0x03
     AUTO_SEARCH = 0x04
     GET_PLAY_STATUS = 0x10
     GET_PLAY_INDEX = 0x12
     GET_TOTAL_PROGRAMS = 0x13
+    GET_SAMPLING_RATE = 0x18
     SET_STEREO_MODE = 0x20
     SET_VOLUME = 0x22
     GET_PROGRAM_TYPE = 0x2C
@@ -72,6 +75,20 @@ class MotCommand(IntEnum):
     SET_USER_APP_TYPE = 0x02
     RETRANSMIT_GROUP = 0x02
     GET_PACKET_RAW_LENGTH = 0x03
+
+
+class StreamSamplingRate(IntEnum):
+    KHZ_32 = 1
+    KHZ_24 = 2
+    KHZ_48 = 3
+
+    @property
+    def hz(self) -> int:
+        return {
+            StreamSamplingRate.KHZ_32: 32000,
+            StreamSamplingRate.KHZ_24: 24000,
+            StreamSamplingRate.KHZ_48: 48000,
+        }[self]
 
 
 class GpioCommand(IntEnum):
@@ -109,6 +126,11 @@ class GpioDriveStrength(IntEnum):
 class Mode(IntEnum):
     DAB = 0
     FM = 1
+
+
+class SearchDirection(IntEnum):
+    BACKWARD = 0
+    FORWARD = 1
 
 
 class ProgramNameVariant(IntEnum):
@@ -170,6 +192,12 @@ class ChangeEventFlag(IntFlag):
 
 
 ANTENNA_PIN = 11
+
+# DAB board I2S GPIO pin numbers from the reference firmware implementation.
+I2S_DATA_PIN = 43
+I2S_LRCLK_PIN = 55
+I2S_SSCLK_PIN = 54
+I2S_BCLK_PIN = 53
 
 
 class GpioLevel(IntEnum):

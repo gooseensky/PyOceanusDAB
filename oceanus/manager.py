@@ -7,14 +7,16 @@ direct access to the underlying protocol sub-APIs.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Any
 
 from oceanus.client import OceanusClient
 from oceanus.events import (
     DlsCommandChangedData,
+    FrequencyChangedData,
     OceanusEvent,
     ProgramNameChangedData,
     ProgramTextChangedData,
@@ -22,11 +24,20 @@ from oceanus.events import (
     SignalQualityChangedData,
     StatusChangedData,
 )
-from oceanus.exceptions import OceanusError
-from oceanus.protocol import Mode, PlayingStatus, ProgramNameVariant
+from oceanus.exceptions import CommandRejectedError, OceanusError
+from oceanus.protocol import Mode, PlayingStatus, ProgramNameVariant, SearchDirection
 from oceanus.transport import SerialSettings
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_FM_FREQUENCY_KHZ = 87500
+FM_SCAN_MIN_FREQUENCY_KHZ = 87500
+FM_SCAN_MAX_FREQUENCY_KHZ = 108000
+FM_MODE_SWITCH_TIMEOUT_SECONDS = 2.0
+FM_SEARCH_TIMEOUT_SECONDS = 10.0
+FM_MODE_SWITCH_POLL_SECONDS = 0.1
+MODE_SWITCH_SETTLE_SECONDS = 0.5
+DEFAULT_VOLUME_LEVEL = 16
 
 
 # ──────────────────────────────── Public types ───────────────────────────── #
@@ -66,7 +77,6 @@ class RadioEvent(str, Enum):
     ``SEARCHING → STOP`` status transition.
     """
 
-
 @dataclass
 class StationInfo:
     """User-friendly station metadata."""
@@ -81,6 +91,8 @@ class StationInfo:
     """Programme type code (matches :class:`~oceanus.protocol.ProgramType`)."""
     signal_quality: int | None = None
     """Signal quality (0–100), if available."""
+    frequency_khz: int | None = None
+    """FM frequency in kHz when this entry represents an FM station."""
 
 
 # ─────────────────────────────── Manager ────────────────────────────────── #
@@ -92,7 +104,8 @@ class RadioManager:
     Hides low-level protocol details and provides:
 
     * Plain lifecycle — :meth:`start` / :meth:`stop` / context manager.
-    * Simple playback — :meth:`tune`, :meth:`scan`, :meth:`stop_playback`,
+    * Simple playback — :meth:`tune`, :meth:`tune_fm`, :meth:`scan`,
+      :meth:`scan_dab`, :meth:`search_fm`, :meth:`stop_playback`,
       :meth:`set_volume`, :meth:`set_stereo`.
     * Station queries — :meth:`get_station_list`, :meth:`get_station`,
       :meth:`get_program_text`, :meth:`get_signal_quality`.
@@ -132,9 +145,16 @@ class RadioManager:
         self._current_station: StationInfo | None = None
         self._last_status: PlayingStatus | None = None
         self._station_count: int = 0
+        self._active_search_mode: Mode | None = None
+        self._current_mode: Mode | None = None
+        self._last_fm_frequency_khz: int = DEFAULT_FM_FREQUENCY_KHZ
+        self._fm_stations: list[StationInfo] = []
+        self._volume_level: int = DEFAULT_VOLUME_LEVEL
+        self._softmute_restore_volume: int | None = None
 
         # Wire low-level client events to translated manager callbacks.
         self._client.on(OceanusEvent.STATUS_CHANGED, self._on_status)
+        self._client.on(OceanusEvent.FREQUENCY_CHANGED, self._on_frequency_changed)
         self._client.on(OceanusEvent.PROGRAM_NAME_CHANGED, self._on_program_name)
         self._client.on(OceanusEvent.PROGRAM_TEXT_CHANGED, self._on_program_text)
         self._client.on(OceanusEvent.DLS_COMMAND_CHANGED, self._on_dls_command)
@@ -153,6 +173,38 @@ class RadioManager:
     def stop(self) -> None:
         """Stop the event poller and close the serial connection."""
         self._client.disconnect()
+        self._active_search_mode = None
+        self._current_mode = None
+        self._current_station = None
+
+    def reset_system(self, mode: int = 0) -> None:
+        """Reset the module and restore the initialized client state."""
+        self._active_search_mode = None
+        self._current_mode = None
+        self._current_station = None
+        self._last_status = None
+        self._station_count = 0
+        self._fm_stations.clear()
+        self._softmute_restore_volume = None
+        self._client.reset_system(mode)
+
+    def get_module_version(self) -> str | None:
+        try:
+            return self._client.system.module_version().name
+        except OceanusError:
+            return None
+
+    def is_system_ready(self) -> bool:
+        try:
+            return self._client.system.is_ready()
+        except OceanusError:
+            return False
+
+    def get_stream_sampling_rate(self) -> int | None:
+        try:
+            return self._client.stream.sampling_rate()
+        except OceanusError:
+            return None
 
     def __enter__(self) -> RadioManager:
         self.start()
@@ -178,36 +230,209 @@ class RadioManager:
     # Playback control
     # ------------------------------------------------------------------ #
 
-    def tune(self, index: int) -> None:
-        """Tune to a DAB station by program index."""
-        self._client.antenna.set_mode(Mode.DAB)
+    def set_mode(self, mode: Mode) -> None:
+        """Switch the radio front-end mode without starting playback."""
+        self._active_search_mode = None
+        self._current_station = None
         self._client.mot.reset_user_app_type()
-        self._client.stream.play(Mode.DAB, index)
+        self._restore_softmute()
+        self._ensure_mode(mode)
+
+    def tune(self, index: int, *, mode: Mode | None = None) -> None:
+        """Tune to a station by list index for the selected mode."""
+        target_mode = self._resolve_mode(mode)
+        if target_mode == Mode.FM:
+            station = self.get_station(index, mode=Mode.FM)
+            if station.frequency_khz is None:
+                raise ValueError(f"FM station {index} does not have a frequency")
+            self._play_fm_frequency_khz(station.frequency_khz)
+            return
+
+        self._active_search_mode = None
+        self._ensure_mode(Mode.DAB)
+        self._client.mot.reset_user_app_type()
+        self._begin_softmute()
+        try:
+            self._client.stream.play(Mode.DAB, index)
+        except OceanusError:
+            self._restore_softmute()
+            raise
         self._client.request_mot_probe(reads=40, window_seconds=30.0)
 
-    def scan(self, start_index: int = 0, end_index: int = 40) -> None:
+    def scan(
+        self,
+        start_index: int = 0,
+        end_index: int = 40,
+        *,
+        mode: Mode | None = None,
+        forward: bool = True,
+    ) -> list[StationInfo] | None:
+        """Scan stations for the selected mode."""
+        target_mode = self._resolve_mode(mode)
+        if target_mode == Mode.FM:
+            return self.scan_fm(forward=forward)
+        self.scan_dab(start_index, end_index)
+        return None
+
+    def scan_dab(self, start_index: int = 0, end_index: int = 40) -> None:
         """Start an auto-scan for DAB stations.
 
         Resets :attr:`current_station` immediately.  A :attr:`~RadioEvent.SCAN_COMPLETE`
         event is emitted once the device transitions from *SEARCHING* back to *STOP*.
         """
         self._current_station = None
-        self._client.antenna.set_mode(Mode.DAB)
+        self._active_search_mode = Mode.DAB
+        self._ensure_mode(Mode.DAB)
         self._client.mot.reset_user_app_type()
         self._client.stream.auto_search(start_index, end_index)
 
+    def scan_fm(
+        self,
+        *,
+        forward: bool = True,
+        start_frequency_mhz: float = FM_SCAN_MIN_FREQUENCY_KHZ / 1000,
+        end_frequency_mhz: float = FM_SCAN_MAX_FREQUENCY_KHZ / 1000,
+    ) -> list[StationInfo]:
+        """Seek across the FM band and cache all discovered stations."""
+        lower_khz = int(round(min(start_frequency_mhz, end_frequency_mhz) * 1000))
+        upper_khz = int(round(max(start_frequency_mhz, end_frequency_mhz) * 1000))
+        if not (FM_SCAN_MIN_FREQUENCY_KHZ <= lower_khz <= FM_SCAN_MAX_FREQUENCY_KHZ):
+            raise ValueError("FM scan start frequency must be between 87.5 and 108.0 MHz")
+        if not (FM_SCAN_MIN_FREQUENCY_KHZ <= upper_khz <= FM_SCAN_MAX_FREQUENCY_KHZ):
+            raise ValueError("FM scan end frequency must be between 87.5 and 108.0 MHz")
+
+        self._current_station = None
+        self._active_search_mode = Mode.FM
+        self._client.mot.reset_user_app_type()
+        self._ensure_mode(Mode.FM)
+        self._fm_stations = []
+
+        found_frequencies: set[int] = set()
+        previous_frequency_khz: int | None = None
+        seed_frequency_khz = lower_khz if forward else upper_khz
+        max_iterations = max(1, ((upper_khz - lower_khz) // 50) + 4)
+
+        for _ in range(max_iterations):
+            found_frequency_khz = self._search_fm_once(seed_frequency_khz, forward=forward)
+            if found_frequency_khz is None:
+                break
+            if not (lower_khz <= found_frequency_khz <= upper_khz):
+                break
+            if found_frequency_khz in found_frequencies:
+                break
+            if previous_frequency_khz is not None:
+                if forward and found_frequency_khz <= previous_frequency_khz:
+                    break
+                if not forward and found_frequency_khz >= previous_frequency_khz:
+                    break
+
+            station = self._build_fm_station(
+                found_frequency_khz,
+                index=len(self._fm_stations),
+                label=self._read_fm_station_label(found_frequency_khz),
+                signal_quality=self.get_signal_quality(),
+            )
+            self._fm_stations.append(station)
+            self._current_station = station
+
+            found_frequencies.add(found_frequency_khz)
+            previous_frequency_khz = found_frequency_khz
+            seed_frequency_khz = found_frequency_khz
+
+        self._active_search_mode = None
+        self._emit(RadioEvent.SCAN_COMPLETE, len(self._fm_stations))
+        return list(self._fm_stations)
+
+    def tune_fm(self, frequency_mhz: float) -> None:
+        """Tune to an FM frequency in MHz."""
+        if not (64.0 <= frequency_mhz <= 108.0):
+            raise ValueError("FM frequency must be between 64.0 and 108.0 MHz")
+
+        frequency_khz = int(round(frequency_mhz * 1000))
+        self._play_fm_frequency_khz(frequency_khz)
+
+    def search_fm(self, *, forward: bool = True) -> None:
+        """Start an FM seek operation in the given direction.
+
+        Per the protocol, FM search is only valid after an FM play command.
+        Seed FM playback first, then issue the search command.
+        """
+        self._current_station = None
+        self._active_search_mode = Mode.FM
+        self._client.mot.reset_user_app_type()
+        self._issue_fm_search(self._seed_fm_frequency_khz(), forward=forward)
+
     def stop_playback(self) -> None:
         """Stop current playback."""
+        self._active_search_mode = None
+        self._current_mode = None
         self._client.mot.reset_user_app_type()
+        self._restore_softmute()
         self._client.stream.stop()
 
     def set_volume(self, volume: int) -> None:
-        """Set playback volume (0–255)."""
+        """Set playback volume (0–16)."""
+        self._volume_level = volume
+        if self._softmute_restore_volume is not None:
+            self._softmute_restore_volume = volume
+            return
         self._client.stream.set_volume(volume)
 
     def set_stereo(self, enabled: bool) -> None:
         """Enable or disable stereo mode."""
         self._client.stream.set_stereo_mode(enabled)
+
+    def _wait_for_fm_playback_state(self) -> None:
+        deadline = time.monotonic() + FM_MODE_SWITCH_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            status = self._client.stream.play_status().status
+            if status != PlayingStatus.STOP:
+                return
+            time.sleep(FM_MODE_SWITCH_POLL_SECONDS)
+
+    def _play_fm_frequency_khz(self, frequency_khz: int) -> None:
+        self._current_station = None
+        self._active_search_mode = None
+        self._ensure_mode(Mode.FM)
+        self._last_fm_frequency_khz = frequency_khz
+        self._client.mot.reset_user_app_type()
+        self._begin_softmute()
+        try:
+            self._client.stream.play(Mode.FM, frequency_khz)
+        except OceanusError:
+            self._restore_softmute()
+            raise
+
+    def _begin_softmute(self) -> None:
+        if self._softmute_restore_volume is None:
+            self._softmute_restore_volume = self._volume_level
+        self._client.stream.set_volume(0)
+
+    def _restore_softmute(self) -> None:
+        if self._softmute_restore_volume is None:
+            return
+        restore_volume = self._softmute_restore_volume
+        self._softmute_restore_volume = None
+        self._client.stream.set_volume(restore_volume)
+
+    def _seed_fm_frequency_khz(self) -> int:
+        if self._current_mode == Mode.FM:
+            try:
+                play_index = self._client.stream.play_index()
+            except OceanusError:
+                pass
+            else:
+                if 64000 <= play_index <= 108000:
+                    self._last_fm_frequency_khz = play_index
+                    return play_index
+        return self._last_fm_frequency_khz
+
+    def _ensure_mode(self, mode: Mode) -> None:
+        if self._current_mode == mode:
+            return
+        self._client.antenna.set_mode(mode)
+        self._current_mode = mode
+        time.sleep(MODE_SWITCH_SETTLE_SECONDS)
 
     # ------------------------------------------------------------------ #
     # State / queries
@@ -215,7 +440,9 @@ class RadioManager:
 
     @property
     def station_count(self) -> int:
-        """Total number of stored stations as last reported by the device."""
+        """Total number of stations for the current mode."""
+        if self._current_mode == Mode.FM:
+            return len(self._fm_stations)
         return self._station_count
 
     @property
@@ -223,12 +450,16 @@ class RadioManager:
         """Currently tuned station, or ``None`` when not playing."""
         return self._current_station
 
-    def get_station_list(self) -> list[StationInfo]:
-        """Fetch the full station list from the device.
+    def get_station_list(self, *, mode: Mode | None = None) -> list[StationInfo]:
+        """Fetch the full station list for the selected mode.
 
         Makes two requests per station (name + ensemble).
         Returns an empty list if the device is unavailable.
         """
+        target_mode = self._resolve_mode(mode)
+        if target_mode == Mode.FM:
+            return list(self._fm_stations)
+
         try:
             count = self._client.stream.total_programs()
         except OceanusError:
@@ -247,8 +478,15 @@ class RadioManager:
             stations.append(StationInfo(index=i, name=name, ensemble=ensemble))
         return stations
 
-    def get_station(self, index: int) -> StationInfo:
+    def get_station(self, index: int, *, mode: Mode | None = None) -> StationInfo:
         """Fetch metadata for a single station by index."""
+        target_mode = self._resolve_mode(mode)
+        if target_mode == Mode.FM:
+            for station in self._fm_stations:
+                if station.index == index:
+                    return station
+            raise IndexError(f"FM station index out of range: {index}")
+
         try:
             name = self._client.stream.program_name(index, ProgramNameVariant.LONG)
         except OceanusError:
@@ -338,14 +576,49 @@ class RadioManager:
     def _on_status(self, data: StatusChangedData) -> None:
         prev = self._last_status
         self._last_status = data.status
+
+        if (
+            self._softmute_restore_volume is not None
+            and data.status not in (PlayingStatus.SEARCHING, PlayingStatus.TUNNING)
+        ):
+            self._restore_softmute()
+
         self._emit(RadioEvent.STATUS_CHANGED, data.status)
 
-        # Infer scan completion: SEARCHING → STOP means the scan just finished.
-        if prev == PlayingStatus.SEARCHING and data.status == PlayingStatus.STOP:
+        # Infer DAB scan completion once the device leaves SEARCHING.
+        # Per the protocol, DAB auto-search can transition to TUNNING first
+        # when it auto-plays program index 0 after a successful scan.
+        if (
+            prev == PlayingStatus.SEARCHING
+            and data.status != PlayingStatus.SEARCHING
+            and self._active_search_mode == Mode.DAB
+        ):
             self._emit(RadioEvent.SCAN_COMPLETE, self._station_count)
+        if prev == PlayingStatus.SEARCHING and data.status != PlayingStatus.SEARCHING:
+            self._active_search_mode = None
+
+    def _on_frequency_changed(self, data: FrequencyChangedData) -> None:
+        if data.play_index is None or not self._is_fm_frequency(data.play_index):
+            return
+
+        self._last_fm_frequency_khz = data.play_index
+        station = self._build_fm_station(
+            data.play_index,
+            label=data.program_name,
+        )
+        self._current_station = station
+        self._emit(RadioEvent.STATION_CHANGED, station)
 
     def _on_program_name(self, data: ProgramNameChangedData) -> None:
         if data.play_index is None or data.program_name is None:
+            return
+        if self._current_mode == Mode.FM and self._is_fm_frequency(data.play_index):
+            station = self._build_fm_station(
+                data.play_index,
+                label=data.program_name,
+            )
+            self._current_station = station
+            self._emit(RadioEvent.STATION_CHANGED, station)
             return
         station = StationInfo(
             index=data.play_index,
@@ -370,6 +643,15 @@ class RadioManager:
             self._station_count = data.total_programs
 
         if data.play_index is not None:
+            if self._current_mode == Mode.FM and self._is_fm_frequency(data.play_index):
+                station = self._build_fm_station(
+                    data.play_index,
+                    label=data.program_name,
+                    signal_quality=data.signal_quality,
+                )
+                self._current_station = station
+                self._emit(RadioEvent.STATION_CHANGED, station)
+                return
             station = StationInfo(
                 index=data.play_index,
                 name=data.program_name or "<unnamed>",
@@ -379,3 +661,103 @@ class RadioManager:
             )
             self._current_station = station
             self._emit(RadioEvent.STATION_CHANGED, station)
+
+    def _resolve_mode(self, mode: Mode | None) -> Mode:
+        if mode is not None:
+            return mode
+        if self._current_mode is not None:
+            return self._current_mode
+        return Mode.DAB
+
+    def _issue_fm_search(self, seed_frequency_khz: int, *, forward: bool) -> None:
+        direction = SearchDirection.FORWARD if forward else SearchDirection.BACKWARD
+        for attempt in range(2):
+            self._ensure_mode(Mode.FM)
+            self._last_fm_frequency_khz = seed_frequency_khz
+            self._begin_softmute()
+            try:
+                self._client.stream.play(Mode.FM, seed_frequency_khz)
+                self._wait_for_fm_playback_state()
+                self._client.stream.search(direction)
+            except CommandRejectedError as exc:
+                if "NO_SUPPORT_MODE" not in str(exc) or attempt == 1:
+                    self._restore_softmute()
+                    raise
+                time.sleep(FM_MODE_SWITCH_POLL_SECONDS)
+                continue
+            except OceanusError:
+                self._restore_softmute()
+                raise
+            return
+
+    def _search_fm_once(self, seed_frequency_khz: int, *, forward: bool) -> int | None:
+        self._issue_fm_search(seed_frequency_khz, forward=forward)
+        try:
+            return self._wait_for_fm_search_result(seed_frequency_khz)
+        finally:
+            self._restore_softmute()
+
+    def _wait_for_fm_search_result(self, seed_frequency_khz: int) -> int | None:
+        deadline = time.monotonic() + FM_SEARCH_TIMEOUT_SECONDS
+        saw_searching = False
+        while time.monotonic() < deadline:
+            status = self._client.stream.play_status().status
+            try:
+                play_index = self._client.stream.play_index()
+            except OceanusError:
+                play_index = None
+            else:
+                if self._is_fm_frequency(play_index):
+                    self._last_fm_frequency_khz = play_index
+
+            if status == PlayingStatus.SEARCHING:
+                saw_searching = True
+            elif saw_searching:
+                if status == PlayingStatus.STOP:
+                    return None
+                if isinstance(play_index, int):
+                    return play_index
+            elif isinstance(play_index, int) and play_index != seed_frequency_khz:
+                return play_index
+
+            time.sleep(FM_MODE_SWITCH_POLL_SECONDS)
+
+        raise TimeoutError("FM search timed out")
+
+    def _read_fm_station_label(self, frequency_khz: int) -> str:
+        try:
+            return self._client.stream.program_name(-1, ProgramNameVariant.LONG)
+        except OceanusError:
+            return ""
+
+    def _build_fm_station(
+        self,
+        frequency_khz: int,
+        *,
+        index: int | None = None,
+        label: str | None = None,
+        signal_quality: int | None = None,
+    ) -> StationInfo:
+        cached = next(
+            (station for station in self._fm_stations if station.frequency_khz == frequency_khz),
+            None,
+        )
+        if cached is not None:
+            if index is None:
+                index = cached.index
+            if label is None:
+                label = cached.ensemble
+            if signal_quality is None:
+                signal_quality = cached.signal_quality
+
+        return StationInfo(
+            index=-1 if index is None else index,
+            name=f"{frequency_khz / 1000:.1f} MHz",
+            ensemble=label or "FM",
+            signal_quality=signal_quality,
+            frequency_khz=frequency_khz,
+        )
+
+    @staticmethod
+    def _is_fm_frequency(play_index: int) -> bool:
+        return 64000 <= play_index <= 108000

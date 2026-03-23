@@ -36,6 +36,7 @@ from oceanus.protocol import (
     PlayingStatus,
     ProgramNameVariant,
     ProgramType,
+    SearchDirection,
 )
 from oceanus.transport import OceanusTransport, SerialPortInfo, SerialSettings
 
@@ -70,6 +71,7 @@ __all__ = [
     "PlayingStatus",
     "ProgramType",
     "ProgramNameVariant",
+    "SearchDirection",
     "ChangeEventFlag",
     "GpioLevel",
     "GpioPinFunction",

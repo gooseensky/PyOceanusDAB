@@ -1,5 +1,13 @@
 {
   "version": "0.2.0",
+  "inputs": [
+    {
+      "id": "fmFrequencyMhz",
+      "type": "promptString",
+      "description": "FM frequency in MHz",
+      "default": "87.5"
+    }
+  ],
   "configurations": [
     {
       "name": "Run Web UI",
@@ -13,28 +21,50 @@
       },
       "args": [
         "--serial-port",
-        "COM5",
+        "/dev/ttyUSB0",
         "--baudrate",
         "115200",
         "--web-port",
-        "8765"
+        "8765",
+        "--i2s-volume",
+        "4"
       ]
     },
     {
-      "name": "Run CLI",
+      "name": "Run CLI DAB",
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/cli.py",
       "console": "integratedTerminal",
       "args": [
         "--port",
-        "COM5",
+        "/dev/ttyUSB0",
         "--baudrate",
         "115200",
-        "--skip-scan",
+        "--mode",
+        "dab",
+        "--i2s-volume",
+        "6",
         "--mot-debug",
-        "--tune-index",
-        "30"
+        "--skip-scan"
+      ]
+    },
+    {
+      "name": "Run CLI FM",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/cli.py",
+      "console": "integratedTerminal",
+      "args": [
+        "--port",        "/dev/ttyUSB0",
+        "--baudrate",
+        "115200",
+        "--mode",
+        "fm",
+        "--fm-frequency",
+        "${input:fmFrequencyMhz}",
+        "--i2s-volume",
+        "8"
       ]
     }
   ]

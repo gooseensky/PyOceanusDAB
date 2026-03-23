@@ -6,15 +6,18 @@ import time
 
 from oceanus import (
     DlsCommandChangedData,
+    Mode,
     OceanusError,
     PlayingStatus,
     RadioEvent,
     RadioManager,
     StationInfo,
 )
+from oceanus.protocol import I2S_BCLK_PIN, I2S_DATA_PIN, I2S_LRCLK_PIN, I2S_SSCLK_PIN
 from oceanus.transport import OceanusTransport, SerialSettings
 
 DEFAULT_PORT = "COM5"
+DEFAULT_I2S_VOLUME = 16
 MOT_OUTPUT_DIR = Path(__file__).resolve().parent / "assets" / "mot"
 
 
@@ -37,9 +40,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--port", default=DEFAULT_PORT, help="COM port (default: COM5)")
     parser.add_argument("--baudrate", type=int, default=115200, help="Serial baudrate")
     parser.add_argument(
+        "--mode",
+        choices=("dab", "fm"),
+        default="dab",
+        help="Radio mode to use (default: dab)",
+    )
+    parser.add_argument(
         "--skip-scan",
         action="store_true",
-        help="Skip station scan on startup",
+        help="Skip DAB auto-scan or FM band scan on startup",
     )
     parser.add_argument(
         "--mot-debug",
@@ -49,9 +58,50 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--tune-index",
         type=int,
-        help="Tune directly to this station index after startup",
+        help="Tune directly to this scanned station index after startup",
+    )
+    parser.add_argument(
+        "--fm-frequency",
+        type=float,
+        help="Tune FM directly to this frequency in MHz (for example 101.7)",
+    )
+    parser.add_argument(
+        "--fm-search-direction",
+        choices=("backward", "forward"),
+        default="forward",
+        help="FM scan direction when starting in FM mode without --fm-frequency",
+    )
+    parser.add_argument(
+        "--i2s-volume",
+        type=int,
+        default=DEFAULT_I2S_VOLUME,
+        help=(
+            f"Playback volume to apply when configuring I2S output "
+            f"(0=mute, 16=0 dB, default: {DEFAULT_I2S_VOLUME})"
+        ),
     )
     return parser.parse_args()
+
+
+def _prime_i2s_audio(manager: RadioManager, volume: int) -> None:
+    manager.set_volume(volume)
+    print(f"I2S audio primed (volume={volume}).")
+
+
+def _configure_i2s_master_mode(manager: RadioManager, *, volume: int) -> None:
+    manager.client.gpio.configure_i2s_master(
+        data_pin=I2S_DATA_PIN,
+        lrclk_pin=I2S_LRCLK_PIN,
+        bclk_pin=I2S_BCLK_PIN,
+        sclk_pin=I2S_SSCLK_PIN,
+    )
+    manager.set_stereo(True)
+    print(
+        "I2S output configured "
+        f"(data={I2S_DATA_PIN}, lrclk={I2S_LRCLK_PIN}, sclk={I2S_SSCLK_PIN}, bclk={I2S_BCLK_PIN})."
+    )
+    print("CLI playback configured for stereo.")
+    _prime_i2s_audio(manager, volume)
 
 
 def _detect_image_type(data: bytes) -> str | None:
@@ -109,6 +159,10 @@ def _choose_station_index(total: int) -> int:
         if 0 <= value < total:
             return value
         print(f"Out of range. Choose a value between 0 and {total - 1}.")
+
+
+def _format_fm_frequency(play_index: int) -> str:
+    return f"{play_index / 1000:.1f} MHz"
 
 
 def _event_label(event: RadioEvent) -> str:
@@ -184,6 +238,7 @@ def _format_mot_debug(data: DlsCommandChangedData) -> str | None:
 def main() -> None:
     args = parse_args()
     port = choose_port(preferred_port=args.port)
+    mode = Mode.FM if args.mode == "fm" else Mode.DAB
     print(f"\nOpening {port} @ {args.baudrate}...")
 
     manager = RadioManager(port, settings=SerialSettings(baudrate=args.baudrate))
@@ -194,6 +249,14 @@ def main() -> None:
 
     @manager.on(RadioEvent.STATION_CHANGED)
     def on_station(station: StationInfo) -> None:
+        if station.frequency_khz is not None:
+            suffix = f" ({station.ensemble})" if station.ensemble else ""
+            if station.index >= 0:
+                message = f"[{station.index:02d}] {station.name}{suffix}"
+            else:
+                message = f"{station.name}{suffix}"
+            _print_event(RadioEvent.STATION_CHANGED, message)
+            return
         _print_event(
             RadioEvent.STATION_CHANGED,
             f"[{station.index:02d}] {station.name} ({station.ensemble})",
@@ -261,44 +324,91 @@ def main() -> None:
         print("MOT debug mode enabled: listening for DLS/MOT events.")
 
     with manager:
-        if not args.skip_scan:
-            print("Starting station scan...")
-            scan_done = threading.Event()
+        _configure_i2s_master_mode(manager, volume=args.i2s_volume)
 
-            @manager.on(RadioEvent.SCAN_COMPLETE)
-            def on_scan_complete(total: int) -> None:
-                print(f"\nScan complete — {total} station(s) found.")
-                scan_done.set()
+        if mode == Mode.DAB:
+            if args.fm_frequency is not None:
+                raise SystemExit("--fm-frequency can only be used with --mode fm")
 
-            manager.scan()
-            if not scan_done.wait(timeout=90.0):
-                print("Scan wait timed out. Continuing with available stations.")
+            if not args.skip_scan:
+                print("Starting DAB station scan...")
+                scan_done = threading.Event()
 
-        stations = manager.get_station_list()
-        total_programs = len(stations)
-        print(f"Total programs: {total_programs}")
+                @manager.on(RadioEvent.SCAN_COMPLETE)
+                def on_scan_complete(total: int) -> None:
+                    print(f"\nScan complete — {total} station(s) found.")
+                    scan_done.set()
 
-        if total_programs <= 0:
-            print("No stations found.")
-            return
+                manager.scan_dab()
+                if not scan_done.wait(timeout=90.0):
+                    print("Scan wait timed out. Continuing with available stations.")
 
-        print("\nStation list:")
-        for s in stations:
-            print(f"  [{s.index:02d}] {s.name}  |  Ensemble: {s.ensemble}")
+            stations = manager.get_station_list()
+            total_programs = len(stations)
+            print(f"Total programs: {total_programs}")
 
-        if args.tune_index is not None:
-            if not (0 <= args.tune_index < total_programs):
-                raise SystemExit(
-                    f"--tune-index out of range: {args.tune_index} (expected 0..{total_programs - 1})"
-                )
-            station_index = args.tune_index
-            print(f"Auto-selected station index from CLI: {station_index}")
+            if total_programs <= 0:
+                print("No stations found.")
+                return
+
+            print("\nStation list:")
+            for s in stations:
+                print(f"  [{s.index:02d}] {s.name}  |  Ensemble: {s.ensemble}")
+
+            if args.tune_index is not None:
+                if not (0 <= args.tune_index < total_programs):
+                    raise SystemExit(
+                        f"--tune-index out of range: {args.tune_index} (expected 0..{total_programs - 1})"
+                    )
+                station_index = args.tune_index
+                print(f"Auto-selected station index from CLI: {station_index}")
+            else:
+                station_index = _choose_station_index(total_programs)
+
+            station_name = stations[station_index].name
+            print(f"\nTuning to [{station_index:02d}] {station_name}...")
+            manager.tune(station_index)
         else:
-            station_index = _choose_station_index(total_programs)
+            if args.fm_frequency is not None and args.tune_index is not None:
+                raise SystemExit("--fm-frequency and --tune-index cannot be used together")
 
-        station_name = stations[station_index].name
-        print(f"\nTuning to [{station_index:02d}] {station_name}...")
-        manager.tune(station_index)
+            if args.fm_frequency is not None:
+                print(f"Tuning FM to {args.fm_frequency:.1f} MHz...")
+                manager.tune_fm(args.fm_frequency)
+            else:
+                if args.skip_scan:
+                    raise SystemExit(
+                        "FM mode requires either --fm-frequency or an FM band scan without --skip-scan"
+                    )
+
+                direction_label = args.fm_search_direction
+                print(f"Scanning FM band ({direction_label})...")
+                stations = manager.scan_fm(forward=direction_label == "forward")
+                total_programs = len(stations)
+                print(f"Found FM stations: {total_programs}")
+
+                if total_programs <= 0:
+                    print("No FM stations found.")
+                    return
+
+                print("\nFM station list:")
+                for s in stations:
+                    label = s.ensemble if s.ensemble and s.ensemble != "FM" else "FM"
+                    print(f"  [{s.index:02d}] {s.name}  |  Label: {label}")
+
+                if args.tune_index is not None:
+                    if not (0 <= args.tune_index < total_programs):
+                        raise SystemExit(
+                            f"--tune-index out of range: {args.tune_index} (expected 0..{total_programs - 1})"
+                        )
+                    station_index = args.tune_index
+                    print(f"Auto-selected FM station index from CLI: {station_index}")
+                else:
+                    station_index = _choose_station_index(total_programs)
+
+                station_name = stations[station_index].name
+                print(f"\nTuning FM to [{station_index:02d}] {station_name}...")
+                manager.tune(station_index, mode=Mode.FM)
         
         try:
             while True:
@@ -316,4 +426,3 @@ if __name__ == "__main__":
     except OceanusError as exc:
         print(f"Oceanus error: {exc}")
         raise SystemExit(1) from exc
-
