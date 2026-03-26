@@ -8,8 +8,7 @@ from oceanus.protocol import I2S_BCLK_PIN, I2S_DATA_PIN, I2S_LRCLK_PIN, I2S_SSCL
 from oceanus.transport import SerialSettings
 
 from .assets import StationAssetResolver, choose_port, clear_cover_art_cache, ensure_asset_directories, load_template_html
-from .audio import AlsaPcmProvider, BrowserAudioStreamer, WebRtcAudioManager
-from .config import ART_DIR, ASSETS_DIR, DEFAULT_AUDIO_DEVICE, DEFAULT_HOST, DEFAULT_I2S_VOLUME, DEFAULT_SERIAL_PORT, DEFAULT_WEB_PORT, STATION_ASSETS_MAP_PATH
+from .config import ART_DIR, ASSETS_DIR, DEFAULT_HOST, DEFAULT_I2S_VOLUME, DEFAULT_SERIAL_PORT, DEFAULT_WEB_PORT, STATION_ASSETS_MAP_PATH
 from .controller import RadioController
 from .server import RequestHandler
 
@@ -29,25 +28,22 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--host', default=DEFAULT_HOST, help='Web server host')
     parser.add_argument('--web-port', type=int, default=DEFAULT_WEB_PORT, help='Web server port')
-    parser.add_argument(
-        '--audio-device',
-        default=DEFAULT_AUDIO_DEVICE,
-        help=f'ALSA device for shared browser audio capture via arecord (default: {DEFAULT_AUDIO_DEVICE})',
-    )
     return parser.parse_args()
 
 
 def configure_i2s_master_mode(manager: RadioManager, *, volume: int) -> None:
-    manager.client.gpio.configure_i2s_master(
-        data_pin=I2S_DATA_PIN,
-        lrclk_pin=I2S_LRCLK_PIN,
-        bclk_pin=I2S_BCLK_PIN,
-        sclk_pin=I2S_SSCLK_PIN,
-    )
+    #manager.client.gpio.configure_i2s_master(
+    #    data_pin=I2S_DATA_PIN,
+    #    lrclk_pin=I2S_LRCLK_PIN,
+    #    bclk_pin=I2S_BCLK_PIN,
+    #    sclk_pin=I2S_SSCLK_PIN,
+    #)
+    manager.set_stereo(True)
     print(
         'I2S output configured '
         f'(data={I2S_DATA_PIN}, lrclk={I2S_LRCLK_PIN}, sclk={I2S_SSCLK_PIN}, bclk={I2S_BCLK_PIN}).'
     )
+    print('Web UI playback configured for stereo.')
     manager.set_volume(volume)
     print(f'I2S audio primed (volume={volume}).')
 
@@ -61,18 +57,13 @@ def main() -> None:
     manager = RadioManager(serial_port, settings=SerialSettings(baudrate=args.baudrate))
     manager.start()
     configure_i2s_master_mode(manager, volume=args.i2s_volume)
-    browser_pcm_provider = AlsaPcmProvider(device=args.audio_device, channels=2, sample_format='S32_LE')
-    browser_audio_streamer = BrowserAudioStreamer(browser_pcm_provider, channels=2)
-    webrtc_audio_manager = WebRtcAudioManager(browser_audio_streamer)
 
     try:
         resolver = StationAssetResolver(ASSETS_DIR, STATION_ASSETS_MAP_PATH)
-        controller = RadioController(manager, resolver, browser_audio_streamer, webrtc_audio_manager)
+        controller = RadioController(manager, resolver)
         RequestHandler.controller = controller
         RequestHandler.html_template = load_template_html()
         RequestHandler.assets_dir = ASSETS_DIR
-        RequestHandler.audio_device = args.audio_device
-        RequestHandler.webrtc_audio_manager = webrtc_audio_manager
 
         server = ThreadingHTTPServer((args.host, args.web_port), RequestHandler)
         print(f'Oceanus Web UI running at http://{args.host}:{args.web_port}')
@@ -87,9 +78,6 @@ def main() -> None:
         finally:
             server.server_close()
     finally:
-        webrtc_audio_manager.stop()
-        browser_audio_streamer.stop()
-        browser_pcm_provider.stop()
         manager.stop()
 
 

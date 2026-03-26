@@ -6,11 +6,13 @@ direct access to the underlying protocol sub-APIs.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum, IntEnum
+from pathlib import Path
 from typing import Any
 
 from oceanus.client import OceanusClient
@@ -78,21 +80,49 @@ class RadioEvent(str, Enum):
     """
 
 @dataclass
+class DabInfo:
+    """DAB-specific station metadata."""
+
+    ensemble_name: str
+    """Ensemble / multiplex name."""
+    service_name: str | None = None
+    """Service name (long variant)."""
+    service_id: int | None = None
+    """DAB service ID (SID)."""
+    service_component_id: int | None = None
+    """DAB service component ID (SCID)."""
+    ensemble_id: int | None = None
+    """DAB ensemble ID (EID)."""
+
+
+@dataclass
+class FmInfo:
+    """FM-specific station metadata."""
+
+    pi: int | None = None
+    """RDS Programme Identification (PI) code."""
+
+
+@dataclass
 class StationInfo:
-    """User-friendly station metadata."""
+    """User-friendly station metadata.
+
+    The :attr:`dab` field is populated for DAB stations; :attr:`fm` for FM
+    stations.  The common fields are always present regardless of mode.
+    """
 
     index: int
     """Program index on the device."""
     name: str
     """Station name (long variant)."""
-    ensemble: str
-    """DAB ensemble name."""
+    frequency_khz: int | None = None
+    """Tuned frequency in kHz (FM) or ``None`` for DAB."""
     program_type: int | None = None
     """Programme type code (matches :class:`~oceanus.protocol.ProgramType`)."""
-    signal_quality: int | None = None
-    """Signal quality (0–100), if available."""
-    frequency_khz: int | None = None
-    """FM frequency in kHz when this entry represents an FM station."""
+    dab: DabInfo | None = None
+    """DAB-specific details, or ``None`` for FM stations."""
+    fm: FmInfo | None = None
+    """FM-specific details, or ``None`` for DAB stations."""
 
 
 # ─────────────────────────────── Manager ────────────────────────────────── #
@@ -120,7 +150,8 @@ class RadioManager:
 
         @manager.on(RadioEvent.STATION_CHANGED)
         def on_station(station: StationInfo):
-            print(f"Now playing: {station.name} ({station.ensemble})")
+            ensemble = station.dab.ensemble_name if station.dab else ""
+            print(f"Now playing: {station.name} ({ensemble})")
 
         @manager.on(RadioEvent.SCAN_COMPLETE)
         def on_scan_done(total: int):
@@ -137,9 +168,11 @@ class RadioManager:
         *,
         settings: SerialSettings | None = None,
         poll_interval: float = 0.5,
+        fm_station_cache_path: Path | str | None = None,
     ) -> None:
         self._client = OceanusClient(port, settings=settings, poll_interval=poll_interval)
         self._handlers: dict[str, list[Callable]] = {}
+        self._fm_cache_path: Path | None = Path(fm_station_cache_path) if fm_station_cache_path else None
 
         # Internal state updated from events.
         self._current_station: StationInfo | None = None
@@ -148,7 +181,7 @@ class RadioManager:
         self._active_search_mode: Mode | None = None
         self._current_mode: Mode | None = None
         self._last_fm_frequency_khz: int = DEFAULT_FM_FREQUENCY_KHZ
-        self._fm_stations: list[StationInfo] = []
+        self._fm_stations: list[StationInfo] = self._load_fm_station_cache()
         self._volume_level: int = DEFAULT_VOLUME_LEVEL
         self._softmute_restore_volume: int | None = None
 
@@ -185,6 +218,11 @@ class RadioManager:
         self._last_status = None
         self._station_count = 0
         self._fm_stations.clear()
+        if self._fm_cache_path is not None and self._fm_cache_path.exists():
+            try:
+                self._fm_cache_path.unlink()
+            except OSError:
+                pass
         self._softmute_restore_volume = None
         self._client.reset_system(mode)
 
@@ -329,8 +367,6 @@ class RadioManager:
             station = self._build_fm_station(
                 found_frequency_khz,
                 index=len(self._fm_stations),
-                label=self._read_fm_station_label(found_frequency_khz),
-                signal_quality=self.get_signal_quality(),
             )
             self._fm_stations.append(station)
             self._current_station = station
@@ -340,6 +376,7 @@ class RadioManager:
             seed_frequency_khz = found_frequency_khz
 
         self._active_search_mode = None
+        self._save_fm_station_cache()
         self._emit(RadioEvent.SCAN_COMPLETE, len(self._fm_stations))
         return list(self._fm_stations)
 
@@ -369,6 +406,11 @@ class RadioManager:
         self._client.mot.reset_user_app_type()
         self._restore_softmute()
         self._client.stream.stop()
+
+    @property
+    def volume(self) -> int:
+        """Current volume level (0–16)."""
+        return self._volume_level
 
     def set_volume(self, volume: int) -> None:
         """Set playback volume (0–16)."""
@@ -475,7 +517,11 @@ class RadioManager:
                 ensemble = self._client.stream.ensemble_name(i, ProgramNameVariant.LONG)
             except OceanusError:
                 ensemble = ""
-            stations.append(StationInfo(index=i, name=name, ensemble=ensemble))
+            try:
+                frequency_khz = self._client.stream.get_dab_program_frequency(i)
+            except OceanusError:
+                frequency_khz = None
+            stations.append(StationInfo(index=i, name=name, frequency_khz=frequency_khz, dab=DabInfo(ensemble_name=ensemble)))
         return stations
 
     def get_station(self, index: int, *, mode: Mode | None = None) -> StationInfo:
@@ -495,7 +541,30 @@ class RadioManager:
             ensemble = self._client.stream.ensemble_name(index, ProgramNameVariant.LONG)
         except OceanusError:
             ensemble = ""
-        return StationInfo(index=index, name=name, ensemble=ensemble)
+        try:
+            prog_info = self._client.stream.program_info(index)
+        except OceanusError:
+            prog_info = None
+        try:
+            service_name = self._client.stream.service_name(index)
+        except OceanusError:
+            service_name = None
+        try:
+            frequency_khz = self._client.stream.get_dab_program_frequency(index)
+        except OceanusError:
+            frequency_khz = None
+        return StationInfo(
+            index=index,
+            name=name,
+            frequency_khz=frequency_khz,
+            dab=DabInfo(
+                ensemble_name=ensemble,
+                service_name=service_name,
+                service_id=prog_info.service_id if prog_info else None,
+                service_component_id=prog_info.service_component_id if prog_info else None,
+                ensemble_id=prog_info.ensemble_id if prog_info else None,
+            ),
+        )
 
     def get_program_text(self) -> str | None:
         """Return the current DLS / programme text, or ``None`` on error."""
@@ -604,7 +673,6 @@ class RadioManager:
         self._last_fm_frequency_khz = data.play_index
         station = self._build_fm_station(
             data.play_index,
-            label=data.program_name,
         )
         self._current_station = station
         self._emit(RadioEvent.STATION_CHANGED, station)
@@ -615,7 +683,6 @@ class RadioManager:
         if self._current_mode == Mode.FM and self._is_fm_frequency(data.play_index):
             station = self._build_fm_station(
                 data.play_index,
-                label=data.program_name,
             )
             self._current_station = station
             self._emit(RadioEvent.STATION_CHANGED, station)
@@ -623,8 +690,8 @@ class RadioManager:
         station = StationInfo(
             index=data.play_index,
             name=data.program_name,
-            # Preserve last-known ensemble; it will be corrected by SERVICE_UPDATE.
-            ensemble=self._current_station.ensemble if self._current_station else "",
+            # Preserve existing DabInfo; ensemble_name will be corrected by SERVICE_UPDATE.
+            dab=self._current_station.dab if self._current_station and self._current_station.dab else DabInfo(ensemble_name=""),
         )
         self._current_station = station
         self._emit(RadioEvent.STATION_CHANGED, station)
@@ -646,18 +713,33 @@ class RadioManager:
             if self._current_mode == Mode.FM and self._is_fm_frequency(data.play_index):
                 station = self._build_fm_station(
                     data.play_index,
-                    label=data.program_name,
-                    signal_quality=data.signal_quality,
                 )
                 self._current_station = station
                 self._emit(RadioEvent.STATION_CHANGED, station)
                 return
+            prog_info = data.program_info
+            service_name: str | None = None
+            try:
+                service_name = self._client.stream.service_name(data.play_index)
+            except OceanusError:
+                pass
+            frequency_khz: int | None = None
+            try:
+                frequency_khz = self._client.stream.get_dab_program_frequency(data.play_index)
+            except OceanusError:
+                pass
             station = StationInfo(
                 index=data.play_index,
                 name=data.program_name or "<unnamed>",
-                ensemble=data.ensemble_name or "",
+                frequency_khz=frequency_khz,
                 program_type=data.program_type,
-                signal_quality=data.signal_quality,
+                dab=DabInfo(
+                    ensemble_name=data.ensemble_name or "",
+                    service_name=service_name,
+                    service_id=prog_info.service_id if prog_info else None,
+                    service_component_id=prog_info.service_component_id if prog_info else None,
+                    ensemble_id=prog_info.ensemble_id if prog_info else None,
+                ),
             )
             self._current_station = station
             self._emit(RadioEvent.STATION_CHANGED, station)
@@ -724,18 +806,45 @@ class RadioManager:
 
         raise TimeoutError("FM search timed out")
 
-    def _read_fm_station_label(self, frequency_khz: int) -> str:
+    def _load_fm_station_cache(self) -> list[StationInfo]:
+        if self._fm_cache_path is None or not self._fm_cache_path.exists():
+            return []
         try:
-            return self._client.stream.program_name(-1, ProgramNameVariant.LONG)
-        except OceanusError:
-            return ""
+            raw = json.loads(self._fm_cache_path.read_text(encoding='utf-8'))
+            stations = []
+            for item in raw:
+                dab_raw = item.get('dab')
+                fm_raw = item.get('fm')
+                stations.append(StationInfo(
+                    index=item['index'],
+                    name=item['name'],
+                    frequency_khz=item.get('frequency_khz'),
+                    program_type=item.get('program_type'),
+                    dab=DabInfo(**dab_raw) if dab_raw else None,
+                    fm=FmInfo(**fm_raw) if fm_raw else None,
+                ))
+            logger.debug('Loaded %d FM stations from cache %s', len(stations), self._fm_cache_path)
+            return stations
+        except Exception:
+            logger.warning('Failed to load FM station cache', exc_info=True)
+            return []
+
+    def _save_fm_station_cache(self) -> None:
+        if self._fm_cache_path is None:
+            return
+        try:
+            self._fm_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            data = [asdict(s) for s in self._fm_stations]
+            self._fm_cache_path.write_text(json.dumps(data, indent=2), encoding='utf-8')
+            logger.debug('Saved %d FM stations to cache %s', len(self._fm_stations), self._fm_cache_path)
+        except Exception:
+            logger.warning('Failed to save FM station cache', exc_info=True)
 
     def _build_fm_station(
         self,
         frequency_khz: int,
         *,
         index: int | None = None,
-        label: str | None = None,
         signal_quality: int | None = None,
     ) -> StationInfo:
         cached = next(
@@ -745,17 +854,17 @@ class RadioManager:
         if cached is not None:
             if index is None:
                 index = cached.index
-            if label is None:
-                label = cached.ensemble
-            if signal_quality is None:
-                signal_quality = cached.signal_quality
 
+        pi: int | None = None
+        try:
+            pi = self._client.stream.get_rds_pi()
+        except OceanusError:
+            pass
         return StationInfo(
             index=-1 if index is None else index,
             name=f"{frequency_khz / 1000:.1f} MHz",
-            ensemble=label or "FM",
-            signal_quality=signal_quality,
             frequency_khz=frequency_khz,
+            fm=FmInfo(pi=pi),
         )
 
     @staticmethod

@@ -64,9 +64,12 @@ class StreamCommand(IntEnum):
     GET_PROGRAM_NAME = 0x2D
     GET_PROGRAM_TEXT = 0x2E
     GET_ENSEMBLE_NAME = 0x41
+    GET_SERVICE_NAME = 0x42
     GET_DLS_CMD = 0x43
+    GET_DAB_FREQUENCY = 0x46
     GET_SIGNAL_QUALITY = 0x48
     GET_PROGRAM_INFO = 0x49
+    GET_RDS_PI_CODE = 0x68
 
 
 class MotCommand(IntEnum):

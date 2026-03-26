@@ -39,16 +39,16 @@ body {
 .mode-topbar {
   max-width: 1120px;
   margin: 0 auto 12px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   border: 1px solid var(--line);
   background: var(--panel);
   backdrop-filter: blur(8px);
   border-radius: 14px;
   box-shadow: var(--shadow);
-  padding: 10px 12px;
+  padding: 10px 16px;
 }
 
 .mode-topbar-title {
@@ -58,6 +58,47 @@ body {
   font-weight: 700;
   text-transform: none;
   letter-spacing: 0.03em;
+}
+
+.volume-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.vol-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform .12s ease, background .12s ease;
+}
+
+.vol-btn:hover { background: rgba(255, 255, 255, 0.96); transform: translateY(-1px); }
+.vol-btn:active { transform: translateY(0); }
+
+.vol-display {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 16px;
+  font-weight: 600;
+  min-width: 28px;
+  text-align: center;
+  color: var(--ink);
+}
+
+.vol-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  margin-right: 2px;
 }
 
 .mode-toggle {
@@ -160,9 +201,23 @@ button:disabled:hover { border-color: var(--line); }
 
 .field {
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.field-label {
+  font-size: 12px;
+  font-family: 'IBM Plex Mono', monospace;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.field-row {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
 }
 
 .field input {
@@ -229,26 +284,31 @@ button:disabled:hover { border-color: var(--line); }
   gap: 8px;
 }
 
-.now-art {
-  width: min(100%, 420px);
-  aspect-ratio: 1 / 1;
-  object-fit: cover;
-  border-radius: 10px;
-  border: 1px solid rgba(21, 43, 44, 0.16);
-  background: #f0ece1;
-  display: block;
-  margin: 0 auto;
+.media-row {
+  display: flex;
+  gap: 10px;
+  grid-column: 1 / -1;
 }
 
-.now-logo {
-  width: min(100%, 240px);
+.media-card {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.72);
+  padding: 9px 10px;
+  overflow: hidden;
+}
+
+.media-card img {
+  display: block;
+  width: 100%;
   aspect-ratio: 1 / 1;
   object-fit: cover;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid rgba(21, 43, 44, 0.16);
   background: #f0ece1;
-  display: block;
-  margin: 0 auto;
+  margin-top: 6px;
 }
 
 .meta {
@@ -292,7 +352,18 @@ button:disabled:hover { border-color: var(--line); }
   font-size: 13px;
 }
 
-.full { grid-column: 1 / -1; }
+.freq-card {
+  padding: 14px 16px 16px;
+}
+
+.freq-value {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+  line-height: 1.1;
+  margin-top: 4px;
+}
 
 .footer {
   padding: 10px 16px 14px;

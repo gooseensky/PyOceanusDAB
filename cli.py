@@ -250,16 +250,17 @@ def main() -> None:
     @manager.on(RadioEvent.STATION_CHANGED)
     def on_station(station: StationInfo) -> None:
         if station.frequency_khz is not None:
-            suffix = f" ({station.ensemble})" if station.ensemble else ""
+            suffix = f" (PI: 0x{station.fm.pi:04X})" if station.fm and station.fm.pi is not None else ""
             if station.index >= 0:
                 message = f"[{station.index:02d}] {station.name}{suffix}"
             else:
                 message = f"{station.name}{suffix}"
             _print_event(RadioEvent.STATION_CHANGED, message)
             return
+        ensemble = station.dab.ensemble_name if station.dab else ""
         _print_event(
             RadioEvent.STATION_CHANGED,
-            f"[{station.index:02d}] {station.name} ({station.ensemble})",
+            f"[{station.index:02d}] {station.name} ({ensemble})",
         )
 
     @manager.on(RadioEvent.PROGRAM_TEXT)
@@ -324,7 +325,7 @@ def main() -> None:
         print("MOT debug mode enabled: listening for DLS/MOT events.")
 
     with manager:
-        _configure_i2s_master_mode(manager, volume=args.i2s_volume)
+        #_configure_i2s_master_mode(manager, volume=args.i2s_volume)
 
         if mode == Mode.DAB:
             if args.fm_frequency is not None:
@@ -353,7 +354,7 @@ def main() -> None:
 
             print("\nStation list:")
             for s in stations:
-                print(f"  [{s.index:02d}] {s.name}  |  Ensemble: {s.ensemble}")
+                print(f"  [{s.index:02d}] {s.name}  |  Ensemble: {s.dab.ensemble_name if s.dab else ''}")
 
             if args.tune_index is not None:
                 if not (0 <= args.tune_index < total_programs):
@@ -369,46 +370,9 @@ def main() -> None:
             print(f"\nTuning to [{station_index:02d}] {station_name}...")
             manager.tune(station_index)
         else:
-            if args.fm_frequency is not None and args.tune_index is not None:
-                raise SystemExit("--fm-frequency and --tune-index cannot be used together")
-
-            if args.fm_frequency is not None:
-                print(f"Tuning FM to {args.fm_frequency:.1f} MHz...")
-                manager.tune_fm(args.fm_frequency)
-            else:
-                if args.skip_scan:
-                    raise SystemExit(
-                        "FM mode requires either --fm-frequency or an FM band scan without --skip-scan"
-                    )
-
-                direction_label = args.fm_search_direction
-                print(f"Scanning FM band ({direction_label})...")
-                stations = manager.scan_fm(forward=direction_label == "forward")
-                total_programs = len(stations)
-                print(f"Found FM stations: {total_programs}")
-
-                if total_programs <= 0:
-                    print("No FM stations found.")
-                    return
-
-                print("\nFM station list:")
-                for s in stations:
-                    label = s.ensemble if s.ensemble and s.ensemble != "FM" else "FM"
-                    print(f"  [{s.index:02d}] {s.name}  |  Label: {label}")
-
-                if args.tune_index is not None:
-                    if not (0 <= args.tune_index < total_programs):
-                        raise SystemExit(
-                            f"--tune-index out of range: {args.tune_index} (expected 0..{total_programs - 1})"
-                        )
-                    station_index = args.tune_index
-                    print(f"Auto-selected FM station index from CLI: {station_index}")
-                else:
-                    station_index = _choose_station_index(total_programs)
-
-                station_name = stations[station_index].name
-                print(f"\nTuning FM to [{station_index:02d}] {station_name}...")
-                manager.tune(station_index, mode=Mode.FM)
+            list = manager.scan_fm(forward=args.fm_search_direction == "forward")
+            for station in list:
+                print(f"  {station.frequency_khz} kHz: {station.name}")
         
         try:
             while True:

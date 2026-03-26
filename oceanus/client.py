@@ -55,6 +55,55 @@ logger = logging.getLogger(__name__)
 ExchangeFn: TypeAlias = Callable[..., ProtocolMessage]
 FM_METADATA_INDEX = -1
 
+# ETSI DAB Band III channel mapping: (index, channel label, center frequency kHz).
+_DAB_BAND_III_CHANNELS: tuple[tuple[int, str, int], ...] = (
+    (0, "5A", 174928),
+    (1, "5B", 176640),
+    (2, "5C", 178352),
+    (3, "5D", 180064),
+    (4, "6A", 181936),
+    (5, "6B", 183648),
+    (6, "6C", 185360),
+    (7, "6D", 187072),
+    (8, "7A", 188928),
+    (9, "7B", 190640),
+    (10, "7C", 192352),
+    (11, "7D", 194064),
+    (12, "8A", 195936),
+    (13, "8B", 197648),
+    (14, "8C", 199360),
+    (15, "8D", 201072),
+    (16, "9A", 202928),
+    (17, "9B", 204640),
+    (18, "9C", 206352),
+    (19, "9D", 208064),
+    (20, "10A", 209936),
+    (21, "10N", 210096),
+    (22, "10B", 211648),
+    (23, "10C", 213360),
+    (24, "10D", 215072),
+    (25, "11A", 216928),
+    (26, "11N", 217088),
+    (27, "11B", 218640),
+    (28, "11C", 220352),
+    (29, "11D", 222064),
+    (30, "12A", 223936),
+    (31, "12N", 224096),
+    (32, "12B", 225648),
+    (33, "12C", 227360),
+    (34, "12D", 229072),
+    (35, "13A", 230784),
+    (36, "13B", 232496),
+    (37, "13C", 234208),
+    (38, "13D", 235776),
+    (39, "13E", 237488),
+    (40, "13F", 239200),
+)
+
+_DAB_BAND_III_FREQUENCY_KHZ_BY_INDEX: dict[int, int] = {
+    index: frequency_khz for index, _channel, frequency_khz in _DAB_BAND_III_CHANNELS
+}
+
 # Maps ChangeEventFlag bits → OceanusEvent.
 _FLAG_EVENTS: dict[ChangeEventFlag, OceanusEvent] = {
     ChangeEventFlag.PROGRAM_NAME_CHANGE: OceanusEvent.PROGRAM_NAME_CHANGED,
@@ -455,6 +504,19 @@ class StreamAPI:
             raise UnexpectedResponseError("Program text payload is empty")
         return _decode_utf16be(data)
 
+    def service_name(self, station_index: int) -> str:
+        request_payload = (
+            b"" if station_index is None else station_index.to_bytes(4, "big", signed=True)
+        )
+        data = _expect_reply(
+            self._exchange(CommandType.STREAM, StreamCommand.GET_SERVICE_NAME, request_payload),
+            command_type=CommandType.STREAM,
+            command_id=StreamCommand.GET_SERVICE_NAME,
+        )
+        if not data:
+            raise UnexpectedResponseError("Service name payload is empty")
+        return _decode_utf16be(data)
+
     def signal_quality(self) -> int:
         payload = _expect_reply(
             self._exchange(CommandType.STREAM, StreamCommand.GET_SIGNAL_QUALITY),
@@ -499,6 +561,34 @@ class StreamAPI:
             is_mot=is_mot,
             mot_chunk=mot_chunk,
         )
+
+    def get_rds_pi(self) -> int:
+        payload = _expect_reply(
+            self._exchange(CommandType.STREAM, StreamCommand.GET_RDS_PI_CODE),
+            command_type=CommandType.STREAM,
+            command_id=StreamCommand.GET_RDS_PI_CODE,
+            payload_size=2,
+        )
+        return int.from_bytes(payload, "big")
+
+    def get_dab_program_frequency(self, station_index: int | None = None) -> int:
+        request_payload = (
+            b"" if station_index is None else station_index.to_bytes(4, "big", signed=True)
+        )
+
+        payload = _expect_reply(
+            self._exchange(CommandType.STREAM, StreamCommand.GET_DAB_FREQUENCY, request_payload),
+            command_type=CommandType.STREAM,
+            command_id=StreamCommand.GET_DAB_FREQUENCY,
+            payload_size=1,
+        )
+        dab_channel_index = payload[0]
+        frequency_khz = _DAB_BAND_III_FREQUENCY_KHZ_BY_INDEX.get(dab_channel_index)
+        if frequency_khz is None:
+            raise UnexpectedResponseError(
+                f"Unknown DAB frequency index: {dab_channel_index}"
+            )
+        return frequency_khz
 
 
 class GpioAPI:
@@ -553,7 +643,7 @@ class GpioAPI:
         lrclk_pin: int,
         bclk_pin: int,
         sclk_pin: int | None = None,
-        drive_strength: GpioDriveStrength = GpioDriveStrength.MA_4,
+        drive_strength: GpioDriveStrength = GpioDriveStrength.MA_8,
     ) -> None:
         """Configure GPIO mux for the board's I2S output path.
 

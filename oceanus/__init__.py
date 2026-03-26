@@ -1,7 +1,7 @@
 """Oceanus DAB module Python client library."""
 
 from oceanus.client import OceanusClient
-from oceanus.manager import RadioEvent, RadioManager, StationInfo
+from oceanus.manager import RadioEvent, RadioManager, StationInfo, DabInfo, FmInfo
 from oceanus.events import (
     DlsCommandChangedData,
     FrequencyChangedData,
@@ -45,6 +45,8 @@ __all__ = [
     "RadioManager",
     "RadioEvent",
     "StationInfo",
+    "DabInfo",
+    "FmInfo",
     # Client (low-level API)
     "OceanusClient",
     "OceanusTransport",

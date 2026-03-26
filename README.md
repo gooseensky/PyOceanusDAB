@@ -81,7 +81,9 @@ During initialization, the client enables stereo mode. The CLI keeps stereo
 playback enabled by default, just like the Web UI, and on
 startup the app also applies an explicit playback volume so the digital audio
 path does not depend on unknown firmware power-on state. The valid volume
-range is `0..16`, where `0` is mute and `16` is `0 dB`.
+range is `0..16`, where `0` is mute and `16` is `0 dB`. The I2S stream is one
+32-bit stereo frame per sample period: `16-bit` left audio followed by `16-bit`
+right audio.
 
 Tune, seek, and FM band scan operations use a temporary soft mute so retuning
 does not produce audible glitches while the module moves between stations.
@@ -90,9 +92,12 @@ does not produce audible glitches while the module moves between stations.
 
 The Web UI can stream captured board audio directly to browsers using a simple
 one-way WebRTC audio track backed by one shared `arecord` process. By default
-it captures from `hw:2,0` in native `S32_LE` stereo at 48 kHz, keeps that
-shared PCM stream open while playback is active, and lets any browser connected
-to the page subscribe via the built-in audio player.
+it captures from `hw:2,0` in native `S32_LE` stereo at 48 kHz because the
+Raspberry Pi ALSA capture device exposes 32-bit sample slots for this I2S link.
+The actual board audio content is still `16-bit` left plus `16-bit` right per
+sample period, and the Web UI converts the captured stream back to 16-bit PCM
+for browser playback. The shared PCM stream stays open while playback is active,
+and any connected browser can subscribe via the built-in audio player.
 
 The Web UI now supports both DAB and FM modes. In FM mode the station-side tune
 field is shown for direct frequency entry, and the Scan button walks the FM band

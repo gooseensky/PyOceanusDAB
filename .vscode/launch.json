@@ -61,8 +61,6 @@
         "115200",
         "--mode",
         "fm",
-        "--fm-frequency",
-        "${input:fmFrequencyMhz}",
         "--i2s-volume",
         "8"
       ]

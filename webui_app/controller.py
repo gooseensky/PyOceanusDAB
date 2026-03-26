@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import threading
+import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any
 
-from oceanus import DlsCommandChangedData, Mode, OceanusError, PlayingStatus, ProgramNameVariant, RadioEvent, RadioManager
+from oceanus import DlsCommandChangedData, Mode, OceanusError, PlayingStatus, ProgramNameVariant, RadioEvent, RadioManager, StationInfo
 
 from .assets import StationAssetResolver, detect_image_extension, slugify, write_station_image
-from .audio import BrowserAudioStreamer, WebRtcAudioManager
-from .config import LOGOS_DIR, MOT_SLIDESHOW_APP_TYPE, SUPPORTED_MOT_APP_TYPES, logger
+from .config import ART_DIR, MOT_SLIDESHOW_APP_TYPE, SUPPORTED_MOT_APP_TYPES, logger
 
 
 @dataclass
@@ -24,13 +25,9 @@ class RadioController:
         self,
         manager: RadioManager,
         asset_resolver: StationAssetResolver,
-        browser_audio_streamer: BrowserAudioStreamer | None = None,
-        webrtc_audio_manager: WebRtcAudioManager | None = None,
     ) -> None:
         self.manager = manager
         self.asset_resolver = asset_resolver
-        self.browser_audio_streamer = browser_audio_streamer
-        self.webrtc_audio_manager = webrtc_audio_manager
         self.state = AppState()
         self._lock = threading.RLock()
         self._scan_thread: threading.Thread | None = None
@@ -42,21 +39,11 @@ class RadioController:
         with self._lock:
             self.state.scan_in_progress = False
         self.manager.stop_playback()
-        self.browser_audio_stop()
 
     def _on_status_changed(self, status: PlayingStatus) -> None:
         with self._lock:
             scan_worker_active = self._scan_thread is not None and self._scan_thread.is_alive()
-            self.state.scan_in_progress = scan_worker_active or status == PlayingStatus.SEARCHING
-
-        if scan_worker_active:
-            self.browser_audio_stop()
-            return
-
-        if status == PlayingStatus.PLAYING:
-            self.browser_audio_start()
-        elif status == PlayingStatus.SEARCHING:
-            self.browser_audio_stop()
+            self.state.scan_in_progress = scan_worker_active
 
     def _on_mot_updated(self, data: DlsCommandChangedData) -> None:
         mot = data.mot_object
@@ -90,15 +77,14 @@ class RadioController:
                 return
             slug = slugify(name or f'station-{index}')
         else:
-            slug = slugify(station.name or station.ensemble or f'station-{station.index}')
+            slug = slugify(station.name or (station.dab.ensemble_name if station.dab else None) or f'station-{station.index}')
 
         with self._lock:
-            write_station_image(LOGOS_DIR, slug, mot.body_bytes, ext)
+            write_station_image(ART_DIR, slug, mot.body_bytes, ext)
             self.state.art_revision += 1
 
     def switch_mode(self, mode: Mode) -> None:
         with self._lock:
-            self.browser_audio_stop()
             self.manager.stop_playback()
             self.manager.set_mode(mode)
             self.state.mode = mode
@@ -126,8 +112,10 @@ class RadioController:
         return {'frequency_khz': int(round(frequency_mhz * 1000))}
 
     def stop(self) -> None:
-        self.browser_audio_stop()
         self.manager.stop_playback()
+
+    def set_volume(self, volume: int) -> None:
+        self.manager.set_volume(volume)
 
     def stations(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -143,9 +131,9 @@ class RadioController:
             {
                 'index': s.index,
                 'name': s.name,
-                'ensemble_name': s.ensemble,
+                'ensemble_name': s.dab.ensemble_name if s.dab else '',
                 'frequency_mhz': round(s.frequency_khz / 1000, 1) if s.frequency_khz is not None else None,
-                **self.asset_resolver.resolve(index=s.index, name=s.name, ensemble_name=s.ensemble),
+                **self.asset_resolver.resolve(index=s.index, name=s.name, ensemble_name=(s.dab.ensemble_name if s.dab else '')),
             }
             for s in station_list
         ]
@@ -157,11 +145,6 @@ class RadioController:
                 'scanning': self.state.scan_in_progress,
                 'fm_frequency_mhz': self.state.fm_frequency_mhz,
                 'art_revision': self.state.art_revision,
-                'browser_audio': (
-                    self.browser_audio_streamer.snapshot()
-                    if self.browser_audio_streamer is not None
-                    else {'running': False, 'sample_rate': 48000, 'source': 'arecord'}
-                ),
             }
 
             try:
@@ -172,18 +155,6 @@ class RadioController:
             except Exception:
                 data['play_status'] = 'UNKNOWN'
                 return data
-
-            scan_worker_active = self._scan_thread is not None and self._scan_thread.is_alive()
-            if scan_worker_active or status == PlayingStatus.SEARCHING:
-                data['browser_audio'] = self.browser_audio_stop()
-            elif status == PlayingStatus.PLAYING:
-                data['browser_audio'] = self.browser_audio_start()
-            elif (
-                status not in (PlayingStatus.TUNNING, PlayingStatus.PLAYING)
-                and self.browser_audio_streamer is not None
-                and self.browser_audio_streamer.snapshot().get('running')
-            ):
-                data['browser_audio'] = self.browser_audio_stop()
 
             try:
                 index = client.stream.play_index()
@@ -215,9 +186,30 @@ class RadioController:
                         data['program_type'] = client.stream.program_type(index).name
                     except OceanusError:
                         data['program_type'] = None
+
+                    try:
+                        prog_info = client.stream.program_info(index)
+                        data['service_id'] = prog_info.service_id
+                        data['ensemble_id'] = prog_info.ensemble_id
+                        data['service_component_id'] = prog_info.service_component_id
+                    except OceanusError:
+                        data['service_id'] = None
+                        data['ensemble_id'] = None
+                        data['service_component_id'] = None
+
+                    try:
+                        data['service_name'] = client.stream.service_name(index)
+                    except OceanusError:
+                        cs = self.manager.current_station
+                        dab = cs.dab if cs else None
+                        data['service_name'] = dab.service_name if dab else None
                 else:
                     data['ensemble_name'] = None
                     data['program_type'] = None
+
+                    cs = self.manager.current_station
+                    fm = cs.fm if cs else None
+                    data['rds_pi'] = fm.pi if fm else None
 
                 data.update(
                     self.asset_resolver.resolve(
@@ -237,6 +229,8 @@ class RadioController:
             except OceanusError:
                 data['signal_quality'] = None
 
+            data['volume'] = self.manager.volume
+
             return data
 
     def diagnostics_snapshot(self) -> dict[str, Any]:
@@ -250,25 +244,7 @@ class RadioController:
             'firmware_version': None,
         }
 
-    def browser_audio_start(self) -> dict[str, Any]:
-        if self.browser_audio_streamer is None:
-            return {'running': False}
-        sampling_rate = self.manager.get_stream_sampling_rate()
-        if sampling_rate is not None:
-            reconfigured = self.browser_audio_streamer.set_sample_rate(sampling_rate)
-            if reconfigured and self.webrtc_audio_manager is not None:
-                self.webrtc_audio_manager.close_all()
-        return self.browser_audio_streamer.start()
-
-    def browser_audio_stop(self) -> dict[str, Any]:
-        if self.webrtc_audio_manager is not None:
-            self.webrtc_audio_manager.close_all()
-        if self.browser_audio_streamer is None:
-            return {'running': False}
-        return self.browser_audio_streamer.stop()
-
     def reset_system(self) -> None:
-        self.browser_audio_stop()
         self.manager.reset_system(0)
 
     def start_scan_async(self) -> None:

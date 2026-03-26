@@ -10,9 +10,8 @@ from urllib.parse import unquote, urlparse
 
 from oceanus import Mode, OceanusError
 
-from .config import ASSETS_DIR, DEFAULT_AUDIO_DEVICE, FRONTEND_DIR
+from .config import ASSETS_DIR, FRONTEND_DIR
 from .controller import RadioController
-from .audio import WebRtcAudioManager
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -20,8 +19,6 @@ class RequestHandler(BaseHTTPRequestHandler):
     html_template: str = ''
     assets_dir: Path = ASSETS_DIR
     frontend_dir: Path = FRONTEND_DIR
-    audio_device: str = DEFAULT_AUDIO_DEVICE
-    webrtc_audio_manager: WebRtcAudioManager | None = None
 
     def do_GET(self) -> None:
         try:
@@ -49,7 +46,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send_json({'ok': False, 'error': 'Not found'}, status=HTTPStatus.NOT_FOUND)
         except Exception as exc:
             if self.path.startswith('/api/state'):
-                self._send_json({'ok': True, 'state': {'mode': 'DAB', 'scanning': False, 'play_status': 'UNKNOWN', 'play_index': None, 'browser_audio': {'running': False, 'sample_rate': 48000, 'source': 'arecord', 'transport': 'webrtc'}}})
+                self._send_json({'ok': True, 'state': {'mode': 'DAB', 'scanning': False, 'play_status': 'UNKNOWN', 'play_index': None}})
                 return
             if self.path.startswith('/api/stations'):
                 self._send_json({'ok': True, 'stations': []})
@@ -99,21 +96,18 @@ class RequestHandler(BaseHTTPRequestHandler):
                 self._send_json({'ok': True})
                 return
 
+            if self.path == '/api/volume':
+                vol = payload.get('volume')
+                if not isinstance(vol, int) or not (0 <= vol <= 16):
+                    self._send_json({'ok': False, 'error': 'volume must be integer 0..16'}, status=400)
+                    return
+                controller.set_volume(vol)
+                self._send_json({'ok': True, 'volume': vol})
+                return
+
             if self.path == '/api/reset':
                 controller.reset_system()
                 self._send_json({'ok': True, 'diagnostics': controller.diagnostics_snapshot()})
-                return
-
-            if self.path == '/api/webrtc/offer':
-                manager = RequestHandler.webrtc_audio_manager
-                if manager is None:
-                    self._send_json({'ok': False, 'error': 'WebRTC audio is not configured'}, status=500)
-                    return
-                if 'sdp' not in payload or 'type' not in payload:
-                    self._send_json({'ok': False, 'error': 'Missing sdp or type'}, status=400)
-                    return
-                answer = manager.create_answer(sdp=str(payload['sdp']), type=str(payload['type']))
-                self._send_json({'ok': True, **answer})
                 return
 
             self._send_json({'ok': False, 'error': 'Not found'}, status=HTTPStatus.NOT_FOUND)
