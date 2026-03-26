@@ -9,7 +9,7 @@ from typing import Any
 from oceanus import DlsCommandChangedData, Mode, OceanusError, PlayingStatus, ProgramNameVariant, RadioEvent, RadioManager, StationInfo
 
 from .assets import StationAssetResolver, detect_image_extension, slugify, write_station_image
-from .config import ART_DIR, MOT_SLIDESHOW_APP_TYPE, SUPPORTED_MOT_APP_TYPES, logger
+from .config import ART_DIR, LOGOS_DIR, MOT_SLIDESHOW_APP_TYPE, SUPPORTED_MOT_APP_TYPES, logger
 
 
 @dataclass
@@ -80,7 +80,7 @@ class RadioController:
             slug = slugify(station.name or (station.dab.ensemble_name if station.dab else None) or f'station-{station.index}')
 
         with self._lock:
-            write_station_image(ART_DIR, slug, mot.body_bytes, ext)
+            write_station_image(LOGOS_DIR, slug, mot.body_bytes, ext)
             self.state.art_revision += 1
 
     def switch_mode(self, mode: Mode) -> None:
